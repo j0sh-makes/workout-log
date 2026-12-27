@@ -5,6 +5,7 @@ const BLANK = new URLSearchParams(location.search).has('blank');
 const KEY = BLANK ? 'my-workouts' : 'example-log';
 const COLORS = 8; // --c0 to --c7 in style.css
 const HOUR = 3600000;
+const NOTE_LENGTH = 120;
 // The made-up workouts: weight x reps for each set, one group per week, oldest first.
 const EXAMPLES = [
   { name: 'Lower body: glutes', daysAgo: 2, minutes: [58, 61, 57, 64], items: {
@@ -21,6 +22,14 @@ const EXAMPLES = [
     'cable-lateral-raise': '4x12 4x10 4x10 | 4x12 4x12 4x11 | 5x10 5x8 4x12 | 5x10 5x10 5x9',
     'front-raise': '4x10 4x10 4x8 | 4x12 4x10 4x10 | 5x8 5x8 4x12 | 5x10 5x9 5x8' } }
 ];
+// Made-up notes, one per set.
+const EXAMPLE_NOTES = {
+  'hip-thrust': ['', '', '', 'last one was hard'],
+  'bulgarian-split-squat': ['one DB', 'one DB', 'one DB'],
+  'leg-press': ['wide stance, feet high'],
+  'front-raise': ['on the cable']
+};
+const exampleNote = (ex, k) => (EXAMPLE_NOTES[ex] || [])[k] || '';
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
 
@@ -58,7 +67,12 @@ function load() {
   let raw = null;
   try { raw = localStorage.getItem(KEY); } catch (e) { /* storage is blocked */ }
   if (raw) {
-    try { return clean(JSON.parse(raw)); }
+    try {
+      const saved = clean(JSON.parse(raw));
+      // Examples saved before notes existed get theirs now.
+      for (const w of saved.workouts) if (w.sample) for (const i of w.items) i.sets.forEach((s, k) => { s.n = s.n || exampleNote(i.ex, k); });
+      return saved;
+    }
     catch (e) { try { localStorage.setItem(KEY + '-damaged', raw); } catch (e2) { /* nothing more to do */ } }
   }
   return { v: 1, workouts: BLANK ? [] : samples(), custom: [], units: {}, lastUnit: 'kg' };
@@ -83,7 +97,7 @@ function clean(d) {
     out.workouts.push({
       id: String(w.id), date: w.date, name: String(w.name || ''), created: num(w.created) || 0, sample: !!w.sample,
       start: num(w.start), end: num(w.end), last: num(w.last), running: !!w.running && num(w.start) !== null,
-      items: w.items.filter(i => known.has(i.ex) && Array.isArray(i.sets)).map(i => ({ ex: i.ex, sets: i.sets.map(s => ({ w: num(s.w), r: num(s.r), u: unit(s.u) })) }))
+      items: w.items.filter(i => known.has(i.ex) && Array.isArray(i.sets)).map(i => ({ ex: i.ex, sets: i.sets.map(s => ({ w: num(s.w), r: num(s.r), u: unit(s.u), n: typeof s.n === 'string' ? s.n.slice(0, NOTE_LENGTH) : '' })) }))
     });
   }
   for (const [k, u] of Object.entries(d.units || {})) if (known.has(k)) out.units[k] = unit(u);
@@ -97,12 +111,13 @@ function samples() {
     const start = day.getTime();
     list.push({ id: uid(), date: iso(day), name: plan.name, created: start, sample: true, start, end: start + length * 60000, last: null, running: false,
       items: Object.entries(plan.items).map(([ex, weeks]) => ({ ex,
-        sets: weeks.split(' | ')[week].split(' ').map(set => { const [w, r] = set.split('x').map(Number); return { w, r, u: 'kg' }; }) })) });
+        sets: weeks.split(' | ')[week].split(' ').map((set, k) => { const [w, r] = set.split('x').map(Number); return { w, r, u: 'kg', n: exampleNote(ex, k) }; }) })) });
   });
   return list;
 }
 
 /* ---------- looking things up ---------- */
+const shortReps = ex => ex.reps === 'Seconds' ? 'Sec' : ex.reps || 'Reps';
 const exercise = id => BANK.find(e => e.id === id) || db.custom.find(e => e.id === id);
 const workout = id => db.workouts.find(w => w.id === id);
 const inOrder = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.start || a.created) - (b.start || b.created);
@@ -146,7 +161,7 @@ function startWorkout() {
 function emptyItem(id, w) {
   const u = unitOf(id);
   db.units[id] = u;
-  return { ex: id, sets: Array.from({ length: lastTime(id, w).length || 3 }, () => ({ w: null, r: null, u })) };
+  return { ex: id, sets: Array.from({ length: lastTime(id, w).length || 3 }, () => ({ w: null, r: null, u, n: '' })) };
 }
 
 // Checks a new start or end. Returns the times to use, or a message saying what's wrong.
@@ -166,27 +181,20 @@ function newTimes(w, which, t) {
 }
 
 /* ---------- the graph ---------- */
-// Picks a few round numbers for the left axis.
-function axisTicks(lo, hi, steps, most) {
-  if (lo === hi) return [lo];
-  const step = steps.find(n => (hi - lo) / n <= most) || steps[steps.length - 1], out = [];
-  for (let k = Math.floor(lo / step); k <= Math.ceil(hi / step); k++) out.push(k * step);
-  return out;
-}
-
+// One graph per exercise: weight is the line on top, reps are the bars below, and colors match by weight.
 function chart(ex, w) {
-  const days = history(ex, w), unit = unitOf(ex);
+  const days = history(ex, w), unit = unitOf(ex), repsName = shortReps(exercise(ex));
   if (!days.length) return '';
+  const colorOf = new Map(), sets = [], marks = [];
   const long = days.some(d => d.sets.some(o => o.w !== null && fmt(inUnit(o.w, o.u, unit)).length > 4));
-  const STEP = long ? 42 : 33, GAP = 18, TOP = 26, LOW = 94, BASE = 106, HEIGHT = 148;
+  const STEP = long ? 42 : 35, GAP = 12;
   let x = 18;
-  const dots = [], marks = [], colorOf = new Map();
   days.forEach((d, day) => {
     const from = x;
     d.sets.forEach((s, k) => {
       const load = inUnit(s.w, s.u, unit);
       if (load !== null && !colorOf.has(load)) colorOf.set(load, `var(--c${colorOf.size % COLORS})`);
-      dots.push({ x, day, set: k + 1, w: load, r: s.r, c: load === null ? 'var(--c0)' : colorOf.get(load) });
+      sets.push({ x, day, k: k + 1, w: load, r: s.r, c: load === null ? 'var(--c0)' : colorOf.get(load) });
       x += STEP;
     });
     marks.push({ x: Math.max((from + x - STEP) / 2, 34), // room for the date beside the axis
@@ -194,32 +202,33 @@ function chart(ex, w) {
     x += GAP;
   });
   const width = Math.max(x - GAP - STEP + 24, 64);
-  const plot = (key, title) => {
-    const pts = dots.filter(d => d[key] !== null), vals = pts.map(d => d[key]);
-    const lo = Math.min(...vals), hi = Math.max(...vals);
-    const ticks = key === 'w' ? axisTicks(lo, hi, [0.5, 1, 2.5, 5, 10, 20, 50, 100, 200], 1.5) : axisTicks(lo, hi, [1, 2, 5, 10, 20, 50, 100, 200], 2);
-    const first = ticks[0], last = ticks[ticks.length - 1];
-    const y = v => first === last ? (TOP + LOW) / 2 : LOW - (v - first) / (last - first) * (LOW - TOP);
-    let lines = '', circles = '';
-    pts.forEach((p, i) => {
-      const q = pts[i - 1];
-      if (q && q.day === p.day) lines += `<line class="join" x1="${q.x}" y1="${y(q[key])}" x2="${p.x}" y2="${y(p[key])}" style="stroke:${q.c === p.c ? p.c : 'var(--join)'}"/>`;
-      circles += `<circle cx="${p.x}" cy="${y(p[key])}" r="2.8" style="fill:${p.c}"/><text class="value" x="${p.x}" y="${y(p[key]) - 9}">${fmt(p[key])}</text>`;
-    });
-    const below = dots.map(d => `<text x="${d.x}" y="${BASE + 16}">${d.set}</text>`).join('') +
-      marks.map(m => `<text${m.now ? ' class="now"' : ''} x="${m.x}" y="${BASE + 36}">${m.text}</text>`).join('');
-    const label = days.map((d, n) => `${marks[n].text}: ${pts.filter(p => p.day === n).map(p => fmt(p[key])).join(', ')}`).join('. ');
-    return {
-      axis: `<h4 class="caps">${title}</h4><svg width="36" height="${HEIGHT}" aria-hidden="true">` +
-        ticks.map(t => `<text x="14" y="${y(t) + 4}">${fmt(t)}</text><path class="axis" d="M31 ${y(t)}H35.5"/>`).join('') +
-        `<path class="axis" d="M35.5 14V${BASE}"/><text x="12" y="${BASE + 16}">Set</text></svg>`,
-      body: `<svg width="${width}" height="${HEIGHT}" style="min-width:100%" role="img" aria-label="${title}. ${label}"><path class="axis" d="M0 ${BASE}H2000"/>${lines}${circles}${below}</svg>`
-    };
-  };
-  const parts = [];
-  if (dots.some(d => d.w !== null)) parts.push(plot('w', `Weight (${unit})`));
-  parts.push(plot('r', exercise(ex).reps || 'Reps'));
-  return `<div class="chart"><div class="axes">${parts.map(p => p.axis).join('')}</div><div class="plots" tabindex="0" aria-label="Progress graph">${parts.map(p => p.body).join('')}</div></div>`;
+
+  // The weight part grows a little when an exercise has more than two different weights.
+  const loads = [...colorOf.keys()].sort((a, b) => a - b), lo = loads[0], hi = loads[loads.length - 1];
+  const TOP = 22, rise = loads.length < 2 ? 0 : Math.min(21 + (loads.length - 2) * 10, 51);
+  const y = v => hi === lo ? TOP : TOP + (hi - v) / (hi - lo) * rise;
+  const most = Math.max(...sets.map(s => s.r)), perRep = Math.min(4, 48 / most);
+  const BASE = (loads.length ? TOP + rise + 27 : 20) + most * perRep, HEIGHT = BASE + 37;
+
+  // Weights beside the axis: the lightest, the heaviest, and any between with room to read.
+  const ticks = [];
+  for (const v of [hi, lo, ...loads]) if (v !== undefined && ticks.every(t => Math.abs(y(t) - y(v)) >= 13)) ticks.push(v);
+
+  let lines = '', points = '';
+  sets.forEach((p, i) => {
+    const q = sets[i - 1], top = BASE - p.r * perRep;
+    if (p.w !== null) {
+      if (q && q.day === p.day && q.w !== null) lines += `<line class="join" x1="${q.x}" y1="${y(q.w)}" x2="${p.x}" y2="${y(p.w)}" style="stroke:${q.c === p.c ? p.c : 'var(--join)'}"/>`;
+      points += `<circle cx="${p.x}" cy="${y(p.w)}" r="2.6" style="fill:${p.c}"/><text class="value" x="${p.x}" y="${y(p.w) - 8}">${fmt(p.w)}</text>`;
+    }
+    points += `<rect x="${p.x - 2}" y="${top}" width="4" height="${BASE - top}" style="fill:${p.c}"/><text class="value" x="${p.x}" y="${top - 5}">${fmt(p.r)}</text><text x="${p.x}" y="${BASE + 15}">${p.k}</text>`;
+  });
+  const dates = marks.map(m => `<text${m.now ? ' class="now"' : ''} x="${m.x}" y="${BASE + 31}">${m.text}</text>`).join('');
+  const label = marks.map((m, n) => `${m.text}: ${sets.filter(p => p.day === n).map(p => `${p.w === null ? '' : `${fmt(p.w)} ${unit}, `}${fmt(p.r)} ${repsName.toLowerCase()}`).join('; ')}`).join('. ');
+  return `<div class="chart"><div class="axes"><h4 class="caps">${loads.length ? `Weight (${unit})` : repsName}</h4><svg width="36" height="${HEIGHT}" aria-hidden="true">
+      ${ticks.map(t => `<text x="15" y="${y(t) + 4}">${fmt(t)}</text>`).join('')}${loads.length ? `<text x="15" y="${BASE - 12}">${repsName}</text>` : ''}
+      <path class="axis" d="M35.5 8V${BASE}"/><text x="15" y="${BASE + 15}">Set</text></svg></div>
+    <div class="plots" tabindex="0" aria-label="Progress graph"><svg width="${width}" height="${HEIGHT}" style="min-width:100%" role="img" aria-label="${label}"><path class="axis" d="M0 ${BASE}H2000"/>${lines}${points}${dates}</svg></div></div>`;
 }
 
 function drawChart(card, ex, w) {
@@ -300,12 +309,13 @@ function drawItem(w, n) {
   const item = w.items[n], ex = exercise(item.ex), unit = unitOf(item.ex), last = lastTime(item.ex, w);
   const card = app.querySelector(`[data-item="${n}"]`), repsName = ex.reps || 'Reps';
   card.innerHTML = `<div class="item-head">${iconSvg(ex)}<h3>${esc(ex.name)}</h3><button class="x" data-do="delete-item" aria-label="Remove ${esc(ex.name)}">×</button></div>
-    <div class="row names caps"><span class="n">Set</span><span><button class="unit caps" data-do="unit" aria-label="Weight in ${unit}. Tap to change.">${unit}</button></span><span>${repsName}</span><span></span></div>
+    <div class="row names caps"><span class="n">Set</span><span><button class="unit caps" data-do="unit" aria-label="Weight in ${unit}. Tap to change.">${unit}</button></span><span>${shortReps(ex)}</span><span class="memo-name">Notes</span><span></span></div>
     ${item.sets.map((s, k) => {
-      const p = last[k], hintW = p && p.w !== null ? fmt(inUnit(p.w, p.u, unit)) : '–', hintR = p ? fmt(p.r) : '–';
+      const p = last[k], hintW = p && p.w !== null ? fmt(inUnit(p.w, p.u, unit)) : '–', hintR = p ? fmt(p.r) : '–', hintN = p ? p.n : '';
       return `<div class="row" data-set="${k}"><span class="n serif">${k + 1}</span>
         <input data-num="w" inputmode="decimal" autocomplete="off" aria-label="Set ${k + 1} weight" placeholder="${hintW}" value="${s.w === null ? '' : fmt(s.w)}">
         <input data-num="r" inputmode="numeric" autocomplete="off" aria-label="Set ${k + 1} ${repsName.toLowerCase()}" placeholder="${hintR}" value="${s.r === null ? '' : fmt(s.r)}">
+        <span class="memo" data-text="${esc(s.n || hintN)}"><textarea data-note rows="1" maxlength="${NOTE_LENGTH}" autocomplete="off" enterkeyhint="done" aria-label="Set ${k + 1} notes" placeholder="${esc(hintN)}">${esc(s.n)}</textarea></span>
         <button class="x" data-do="delete-set" aria-label="Remove set ${k + 1}">×</button></div>`;
     }).join('')}
     <button class="link add" data-do="add-set">+ Add set</button><div class="chart-box"></div>`;
@@ -439,7 +449,7 @@ app.addEventListener('click', e => {
     case 'delete-item': undoable('Exercise removed', () => { w.items.splice(n, 1); }); return workoutPage(w);
     case 'delete-set': undoable('Set removed', () => { item.sets.splice(k, 1); }); return drawItem(w, n);
     case 'add-set': {
-      item.sets.push({ w: null, r: null, u: unitOf(item.ex) }); save(w); drawItem(w, n);
+      item.sets.push({ w: null, r: null, u: unitOf(item.ex), n: '' }); save(w); drawItem(w, n);
       return card.querySelector(`[data-set="${item.sets.length - 1}"] input`).focus();
     }
     case 'unit': {
@@ -459,6 +469,12 @@ app.addEventListener('input', e => {
   if (t.classList.contains('search')) { filter.text = t.value.trim(); return drawBank(); }
   const w = current();
   if (t.dataset.field === 'name') { w.name = t.value; save(w); }
+  if (t.dataset.note !== undefined) {
+    const s = w.items[t.closest('[data-item]').dataset.item].sets[t.closest('[data-set]').dataset.set];
+    s.n = t.value.replace(/\s+/g, ' ').trim();
+    t.parentElement.dataset.text = t.value || t.placeholder; // the box grows to fit this
+    save(w);
+  }
   if (t.dataset.num) {
     const s = w.items[t.closest('[data-item]').dataset.item].sets[t.closest('[data-set]').dataset.set];
     const v = readNumber(t.value, t.dataset.num === 'r');
@@ -512,7 +528,11 @@ app.addEventListener('focusout', e => {
     setTimeout(() => { if (h.isConnected) h.innerHTML = titleButton(w); });
   }
 });
-app.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.field === 'name') e.target.blur(); });
+app.addEventListener('keydown', e => { 
+  if (e.key !== 'Enter' || (e.target.dataset.field !== 'name' && e.target.dataset.note === undefined)) return;
+  e.preventDefault();
+  e.target.blur();
+});
 app.addEventListener('click', e => {
   const t = e.target, w = current();
   if (!t.dataset.time) return;
@@ -538,6 +558,9 @@ app.addEventListener('submit', e => {
   if (!ex) { ex = { id: 'my-' + uid(), name, part }; db.custom.push(ex); save(); }
   pick(current(), ex.id);
 });
+
+// Stops iPhones zooming in when a small text box is tapped. Pinching to zoom still works there.
+if (/iPhone|iPad|iPod/.test(navigator.userAgent)) document.querySelector('meta[name=viewport]').content += ', maximum-scale=1';
 
 addEventListener('hashchange', render);
 save();
