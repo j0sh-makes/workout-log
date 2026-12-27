@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "fitness-app", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "http.server", "5178", "--bind", "127.0.0.1"], "port": 5178 },
+    { "name": "fitness-app-phone", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "http.server", "5180", "--bind", "0.0.0.0"], "port": 5180 }
+  ]
+}
