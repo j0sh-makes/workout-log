@@ -42,16 +42,20 @@ h1 { font-size: clamp(52px, 19vw, 84px); margin: 20px 0 26px -3px; overflow-wrap
 .month { display: flex; justify-content: space-between; align-items: baseline; margin-top: 44px; }
 .month h2 { font-size: 40px; }
 .month + .log { margin-top: 14px; }
-.entry { display: grid; grid-template-columns: 66px 1fr; width: 100%; text-align: left; padding: 18px 0 20px; border-bottom: 1px solid var(--line); }
+.entry { display: grid; grid-template-columns: 66px 1fr auto; width: 100%; text-align: left; padding: 18px 0 20px; border-bottom: 1px solid var(--line); }
 .entry:last-child { border-bottom: 0; }
 .entry .date b { display: block; font-size: 44px; margin-bottom: 6px; }
 .entry .name { display: block; font-size: 28px; margin: 3px 0 9px; overflow-wrap: anywhere; }
+.entry .time { padding-top: 8px; white-space: nowrap; }
 .entry small { display: block; font-size: 15px; color: var(--soft); }
 
 /* workout */
-.day { position: relative; display: flex; align-items: center; min-height: 44px; color: var(--soft); }
-.day input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.day:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+.times { border-top: 1px solid var(--ink); }
+.when:last-child { border-bottom: 0 !important; }
+.when { position: relative; display: flex; justify-content: space-between; align-items: center; min-height: 48px; margin: 0; color: var(--ink); border-bottom: 1px solid var(--line); }
+.when input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.when:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+.when:has([aria-invalid=true]) .soft { color: var(--bad); }
 h1.title { font-size: clamp(42px, 14vw, 60px); margin: 14px 0 22px -2px; }
 .title button { letter-spacing: inherit; line-height: inherit; text-align: left; width: 100%; }
 .title input { width: 100%; border: 0; border-bottom: 1px solid var(--ink); background: none; letter-spacing: inherit; padding: 0; outline: 0; }
@@ -77,6 +81,7 @@ h1.title { font-size: clamp(42px, 14vw, 60px); margin: 14px 0 22px -2px; }
 .row input[aria-invalid=true] { border-color: var(--bad); color: var(--bad); }
 .unit { min-height: 36px; padding: 0 10px; text-decoration: underline; text-underline-offset: 4px; }
 .add { border-top: 1px solid var(--line); width: 100%; text-align: left; min-height: 48px; }
+.times + .main { margin-top: 12px; }
 .delete { display: block; margin: 26px auto 0; color: var(--soft); }
 
 /* graph: the axes stay still while the plots scroll */

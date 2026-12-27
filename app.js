@@ -1,8 +1,26 @@
 'use strict';
-// The app starts empty. Adding ?samples to the address opens a separate copy filled with sample workouts.
-const SAMPLES = new URLSearchParams(location.search).has('samples');
-const KEY = SAMPLES ? 'workout-log' : 'my-workouts';
+// The app opens with made-up finished workouts, so the graphs have something to show.
+// Adding ?blank to the address opens a separate, empty copy.
+const BLANK = new URLSearchParams(location.search).has('blank');
+const KEY = BLANK ? 'my-workouts' : 'example-log';
 const COLORS = 8; // --c0 to --c7 in style.css
+const HOUR = 3600000;
+// The made-up workouts: weight x reps for each set, one group per week, oldest first.
+const EXAMPLES = [
+  { name: 'Lower body: glutes', daysAgo: 2, minutes: [58, 61, 57, 64], items: {
+    'hip-thrust': '90x8 90x8 90x7 | 90x9 90x8 90x8 | 95x8 95x8 95x7 | 100x8 100x8 95x8 95x8',
+    'bulgarian-split-squat': '22x8 22x8 22x7 | 22x9 22x8 22x8 | 24x8 24x7 22x8 | 24x8 24x8 24x8',
+    'leg-press': '170x8 170x8 170x7 | 175x8 175x8 175x7 | 180x8 180x7 175x8 | 185x8 185x8 180x8',
+    'glute-kickback': '10x10 10x10 10x9 | 10x12 10x11 10x10 | 12.5x8 12.5x8 10x11 | 12.5x10 12.5x9 12.5x8',
+    'hip-abduction': '41x10 41x10 41x9 | 41x12 41x11 41x10 | 46x8 46x8 41x12 | 46x10 46x9 46x8' } },
+  { name: 'Chest and shoulders', daysAgo: 4, minutes: [49, 55, 52, 56], items: {
+    'incline-dumbbell-press': '12x10 12x9 12x8 | 12x10 12x10 12x9 | 14x8 14x8 12x10 | 14x9 14x8 14x8',
+    'chest-press-machine': '20x10 20x10 20x8 | 20x12 20x10 20x10 | 23x8 23x8 20x11 | 23x10 23x9 23x8',
+    'shoulder-press': '18x10 18x9 18x8 | 18x10 18x10 18x9 | 20x8 20x8 18x10 | 20x9 20x8 20x8 18x10',
+    'pec-fly': '16x10 16x10 16x9 | 16x12 16x11 16x10 | 18x9 18x8 16x12 | 18x10 18x10 18x9',
+    'cable-lateral-raise': '4x12 4x10 4x10 | 4x12 4x12 4x11 | 5x10 5x8 4x12 | 5x10 5x10 5x9',
+    'front-raise': '4x10 4x10 4x8 | 4x12 4x10 4x10 | 5x8 5x8 4x12 | 5x10 5x9 5x8' } }
+];
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
 
@@ -43,7 +61,7 @@ function load() {
     try { return clean(JSON.parse(raw)); }
     catch (e) { try { localStorage.setItem(KEY + '-damaged', raw); } catch (e2) { /* nothing more to do */ } }
   }
-  return { v: 1, workouts: SAMPLES ? samples() : [], custom: [], units: SAMPLES ? { 'shoulder-press': 'lb' } : {}, lastUnit: 'kg' };
+  return { v: 1, workouts: BLANK ? [] : samples(), custom: [], units: {}, lastUnit: 'kg' };
 }
 
 function save(edited) {
@@ -64,6 +82,7 @@ function clean(d) {
     if (!/^\d{4}-\d\d-\d\d$/.test(w.date) || !Array.isArray(w.items)) throw new Error('Not a workout backup');
     out.workouts.push({
       id: String(w.id), date: w.date, name: String(w.name || ''), created: num(w.created) || 0, sample: !!w.sample,
+      start: num(w.start), end: num(w.end), last: num(w.last), running: !!w.running && num(w.start) !== null,
       items: w.items.filter(i => known.has(i.ex) && Array.isArray(i.sets)).map(i => ({ ex: i.ex, sets: i.sets.map(s => ({ w: num(s.w), r: num(s.r), u: unit(s.u) })) }))
     });
   }
@@ -72,30 +91,21 @@ function clean(d) {
 }
 
 function samples() {
-  const today = new Date(), list = [];
-  const add = (ago, name, items) => {
-    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - ago);
-    list.push({ id: uid(), date: iso(d), name, created: list.length, sample: true,
-      items: items.map(([ex, u, sets]) => ({ ex, sets: sets.map(([w, r]) => ({ w, r, u })) })) });
-  };
-  const lower = [
-    [[90, 8], [90, 8], [90, 7]], [[90, 9], [90, 8], [90, 8]], [[95, 8], [95, 7], [90, 8]], [[95, 8], [95, 8], [95, 8]], [[100, 8], [100, 7], [95, 8]]];
-  const press = [
-    [[170, 8], [170, 8], [170, 7]], [[170, 9], [170, 8], [170, 8]], [[175, 8], [175, 8], [175, 7]], [[180, 8], [180, 7], [175, 8]], [[185, 8], [185, 7], [180, 8]]];
-  [30, 23, 16, 9, 2].forEach((ago, i) => add(ago, 'Lower 1: Glute', [
-    ['hip-thrust', 'kg', lower[i]], ['leg-press', 'kg', press[i]],
-    ['bulgarian-split-squat', 'kg', i < 2 ? [[22, 8], [22, 8], [22, 7 + i]] : [[24, 8], [24, 8], [24, 5 + i]]]]));
-  const shoulder = [[[45, 8], [45, 8], [45, 7]], [[45, 9], [45, 8], [45, 8]], [[50, 5], [50, 5], [45, 8], [45, 8]]];
-  [18, 11, 4].forEach((ago, i) => add(ago, 'Chest and shoulders', [
-    ['shoulder-press', 'lb', shoulder[i]], ['pec-fly', 'kg', [[18, 9 + i], [18, 9 + i], [18, 9]]],
-    ['pushdowns', 'kg', [[12.5 + (i > 1 ? 2.5 : 0), 10], [12.5, 10 + i], [12.5, 10]]]]));
+  const now = new Date(), list = [];
+  for (const plan of EXAMPLES) plan.minutes.forEach((length, week) => {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - plan.daysAgo - (plan.minutes.length - 1 - week) * 7, 17, 20 + week * 4);
+    const start = day.getTime();
+    list.push({ id: uid(), date: iso(day), name: plan.name, created: start, sample: true, start, end: start + length * 60000, last: null, running: false,
+      items: Object.entries(plan.items).map(([ex, weeks]) => ({ ex,
+        sets: weeks.split(' | ')[week].split(' ').map(set => { const [w, r] = set.split('x').map(Number); return { w, r, u: 'kg' }; }) })) });
+  });
   return list;
 }
 
 /* ---------- looking things up ---------- */
 const exercise = id => BANK.find(e => e.id === id) || db.custom.find(e => e.id === id);
 const workout = id => db.workouts.find(w => w.id === id);
-const inOrder = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.created - b.created;
+const inOrder = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.start || a.created) - (b.start || b.created);
 const unitOf = ex => db.units[ex] || db.lastUnit;
 const logged = w => w.items.some(i => i.sets.some(done));
 
@@ -108,6 +118,51 @@ function history(ex, w) {
 function lastTime(ex, w) {
   const h = history(ex, w).filter(o => o.id !== w.id);
   return h.length ? h[h.length - 1].sets : [];
+}
+
+/* ---------- workout times ---------- */
+const minutes = w => w.start === null || !(w.running || w.end) ? 0 : Math.max(0, Math.round(((w.running ? Date.now() : w.end) - w.start) / 60000));
+const running = () => db.workouts.find(w => w.running);
+const stamp = t => { const d = new Date(t); return `${iso(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const moment = t => show(new Date(t), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+function finish(w, at) {
+  w.running = false;
+  w.end = logged(w) && at > w.start ? at : null;
+}
+// Forgot to tap Finish? After 3 quiet hours the workout ends at its last logged set.
+function closeForgotten() {
+  const w = running();
+  if (w && Date.now() - (w.last || w.start) > 3 * HOUR) { finish(w, w.last); save(); return true; }
+}
+function startWorkout() {
+  const old = running(), now = Date.now();
+  if (old) finish(old, old.last);
+  const w = { id: uid(), date: iso(new Date(now)), name: '', created: now, sample: false, start: now, end: null, last: null, running: true, items: [] };
+  db.workouts.push(w);
+  save();
+  go(`#/w/${w.id}`);
+}
+function emptyItem(id, w) {
+  const u = unitOf(id);
+  db.units[id] = u;
+  return { ex: id, sets: Array.from({ length: lastTime(id, w).length || 3 }, () => ({ w: null, r: null, u })) };
+}
+
+// Checks a new start or end. Returns the times to use, or a message saying what's wrong.
+function newTimes(w, which, t) {
+  let { start, end, running: on } = w;
+  if (!isFinite(t)) return 'Choose a date and time';
+  if (which === 'start') {
+    if (t > Date.now()) return 'That start is in the future';
+    const days = Math.round((toDate(iso(new Date(t))) - toDate(w.date)) / (24 * HOUR));
+    if (days && end) { const e = new Date(end); e.setDate(e.getDate() + days); end = e.getTime(); }
+    if (on && iso(new Date(t)) !== iso(new Date())) on = false;
+    start = t;
+  } else { end = t; on = false; }
+  if (end && end <= start) return 'The end is before the start';
+  if (end && end - start > 24 * HOUR) return 'That is longer than a day';
+  return { start, end, running: on };
 }
 
 /* ---------- the graph ---------- */
@@ -195,8 +250,8 @@ function logPage() {
     <h1>${headline(now.toLocaleDateString(undefined, { month: 'long' }))}</h1>
     <div class="counts"><span><b class="serif">${week}</b>this week</span><span><b class="serif">${month}</b>this month</span></div>
     <div class="week" aria-hidden="true">${strip}</div>
-    <button class="main" data-do="start">Start workout</button>`;
-  if (db.workouts.some(w => w.sample)) html += `<div class="sample"><span>These are sample workouts</span><button class="link" data-do="clear-samples">Remove</button></div>`;
+    ${running() ? `<button class="main" data-go="#/w/${esc(running().id)}">Continue workout</button>` : `<button class="main" data-do="start">Start workout</button>`}`;
+  if (db.workouts.some(w => w.sample)) html += `<div class="sample"><span>These are example workouts</span><button class="link" data-do="clear-samples">Remove</button></div>`;
   if (!db.workouts.length) html += `<p class="empty">Your workouts will appear here.</p>`;
   for (const [k, list] of groups) {
     const n = list.filter(logged).length, m = toDate(k + '-01');
@@ -205,7 +260,7 @@ function logPage() {
     for (const w of list) {
       const d = toDate(w.date);
       const lines = w.items.map(i => { const c = i.sets.filter(done).length; return `<small>${c ? c + 'x ' : ''}${esc(exercise(i.ex).name)}</small>`; }).join('');
-      html += `<button class="entry" data-go="#/w/${esc(w.id)}"><span class="date"><b class="serif">${d.getDate()}</b><span class="caps soft">${show(d, { weekday: 'short' })}</span></span><span><span class="name serif">${headline(w.name || 'Workout')}</span>${lines}</span></button>`;
+      html += `<button class="entry" data-go="#/w/${esc(w.id)}"><span class="date"><b class="serif">${d.getDate()}</b><span class="caps soft">${show(d, { weekday: 'short' })}</span></span><span><span class="name serif">${headline(w.name || 'Workout')}</span>${lines}</span><span class="soft time">${w.running ? 'Now' : minutes(w) ? minutes(w) + ' min' : ''}</span></button>`;
     }
     html += '</div>';
   }
@@ -214,13 +269,30 @@ function logPage() {
 
 /* ---------- workout page ---------- */
 const titleButton = w => `<button data-do="rename" aria-label="Workout name: ${esc(w.name || 'none')}. Tap to change.">${w.name.trim() ? headline(w.name.trim()) : '<span class="soft">Name this workout</span>'}</button>`;
-const dayText = w => show(toDate(w.date), { weekday: 'short', day: 'numeric', month: 'short' });
+function timeRow(w, which) {
+  const t = w[which], text = which === 'end' && w.running ? 'Now' : t ? moment(t) : which === 'start' ? show(toDate(w.date), { weekday: 'short', day: 'numeric', month: 'short' }) : 'Add';
+  return { text, value: stamp(t || (which === 'start' ? toDate(w.date).getTime() + 12 * HOUR : w.running ? Date.now() : (w.start || toDate(w.date).getTime() + 12 * HOUR) + HOUR)) };
+}
+function drawTimes(w) {
+  for (const which of ['start', 'end']) {
+    const input = app.querySelector(`[data-time="${which}"]`), row = timeRow(w, which);
+    input.previousElementSibling.innerHTML = row.text;
+    if (input !== document.activeElement) input.value = row.value;
+  }
+  drawClock(w);
+}
+function drawClock(w) {
+  app.querySelector('.clock').textContent = w.running || minutes(w) ? `${minutes(w)} min` : '';
+}
 function workoutPage(w) {
-  app.innerHTML = `<div class="top"><span class="day caps"><span class="day-text">${dayText(w)}</span><input type="date" data-field="date" aria-label="Date" value="${w.date}"></span><button class="link" data-go="#/">Done</button></div>
+  const row = (which, name) => `<label class="when"><span>${name}</span><span class="soft"></span><input type="datetime-local" data-time="${which}" aria-label="${name} date and time"></label>`;
+  app.innerHTML = `<div class="top"><button class="link" data-go="#/">Log</button><span class="clock caps soft"></span>${w.running ? '<button class="link" data-do="finish">Finish</button>' : '<button class="link" data-go="#/">Done</button>'}</div>
     <h1 class="title">${titleButton(w)}</h1>
+    <div class="times">${row('start', 'Start')}${row('end', 'End')}</div>
     ${w.items.map((i, n) => `<section class="item" data-item="${n}"></section>`).join('')}
     <button class="main" data-go="#/add/${esc(w.id)}">Add exercise</button>
     <button class="link delete" data-do="delete-workout">Delete workout</button>`;
+  drawTimes(w);
   w.items.forEach((i, n) => drawItem(w, n));
 }
 
@@ -267,9 +339,7 @@ function newExerciseForm() {
 function pick(w, id) {
   let n = w.items.findIndex(i => i.ex === id);
   if (n < 0) {
-    const count = lastTime(id, w).length || 3, u = unitOf(id);
-    n = w.items.push({ ex: id, sets: Array.from({ length: count }, () => ({ w: null, r: null, u })) }) - 1;
-    db.units[id] = u;
+    n = w.items.push(emptyItem(id, w)) - 1;
     save(w);
   }
   showItem = n;
@@ -325,7 +395,8 @@ function go(hash) { if (location.hash === hash || (!location.hash && hash === '#
 function render() {
   const [, page, id] = location.hash.split('/');
   // Opening a workout and leaving it empty shouldn't add it to the log.
-  const kept = db.workouts.filter(w => w.items.length || w.name || w.id === id);
+  closeForgotten();
+  const kept = db.workouts.filter(w => w.id === id || w.items.length || w.name);
   if (kept.length !== db.workouts.length) { db.workouts = kept; save(); }
   const w = id && workout(id);
   if (page === 'w' && w) workoutPage(w);
@@ -353,16 +424,17 @@ app.addEventListener('click', e => {
   const card = b.closest('[data-item]'), n = card && Number(card.dataset.item), item = card && w.items[n];
   const row = b.closest('[data-set]'), k = row && Number(row.dataset.set);
   switch (b.dataset.do) {
-    case 'start': {
-      const x = { id: uid(), date: iso(new Date()), name: '', created: Date.now(), sample: false, items: [] };
-      db.workouts.push(x); save(); return go(`#/w/${x.id}`);
-    }
+    case 'start': return startWorkout();
+    case 'finish':
+      if (logged(w)) undoable('Workout finished', () => finish(w, Date.now()));
+      else { finish(w, 0); save(); }
+      return go('#/');
     case 'rename': {
       const h = b.parentElement;
       h.innerHTML = `<input data-field="name" aria-label="Workout name" maxlength="60" autocomplete="off" enterkeyhint="done" value="${esc(w.name)}">`;
       return h.firstElementChild.focus();
     }
-    case 'clear-samples': undoable('Samples removed', () => { db.workouts = db.workouts.filter(x => !x.sample); }); return render();
+    case 'clear-samples': undoable('Examples removed', () => { db.workouts = db.workouts.filter(x => !x.sample); }); return render();
     case 'delete-workout': undoable('Workout deleted', () => { db.workouts = db.workouts.filter(x => x !== w); }); return go('#/');
     case 'delete-item': undoable('Exercise removed', () => { w.items.splice(n, 1); }); return workoutPage(w);
     case 'delete-set': undoable('Set removed', () => { item.sets.splice(k, 1); }); return drawItem(w, n);
@@ -391,6 +463,7 @@ app.addEventListener('input', e => {
     const s = w.items[t.closest('[data-item]').dataset.item].sets[t.closest('[data-set]').dataset.set];
     const v = readNumber(t.value, t.dataset.num === 'r');
     s[t.dataset.num] = Number.isNaN(v) ? null : v;
+    if (w.running && done(s)) w.last = Date.now();
     if (!Number.isNaN(v)) t.removeAttribute('aria-invalid');
     save(w);
   }
@@ -399,8 +472,10 @@ app.addEventListener('input', e => {
 app.addEventListener('change', e => {
   const t = e.target, w = current();
   if (t.id === 'file' && t.files[0]) return restore(t.files[0]);
-  if (t.dataset.field === 'date') {
-    if (t.value) { w.date = t.value; save(w); app.querySelector('.day-text').innerHTML = dayText(w); w.items.forEach((i, n) => drawItem(w, n)); } else t.value = w.date;
+  if (t.dataset.time) {
+    const next = newTimes(w, t.dataset.time, new Date(t.value).getTime()), wrong = typeof next === 'string';
+    t.setAttribute('aria-invalid', wrong);
+    if (!wrong) applyTimes(w, next);
   }
   if (t.dataset.num) {
     const card = t.closest('[data-item]'), row = t.closest('[data-set]'), item = w.items[card.dataset.item], s = item.sets[row.dataset.set];
@@ -415,8 +490,23 @@ app.addEventListener('change', e => {
   }
 });
 
+function applyTimes(w, next) {
+  const day = w.date, on = w.running;
+  Object.assign(w, next);
+  w.date = iso(new Date(w.start || toDate(w.date)));
+  save(w);
+  drawTimes(w);
+  if (day !== w.date) w.items.forEach((i, n) => drawItem(w, n));
+  if (on && !w.running) app.querySelector('[data-do="finish"]').outerHTML = '<button class="link" data-go="#/">Done</button>';
+}
+
 app.addEventListener('focusout', e => {
-  const w = current();
+  const w = current(), t = e.target;
+  if (t.dataset.time && w && t.isConnected) {
+    if (t.getAttribute('aria-invalid') === 'true') toast(newTimes(w, t.dataset.time, new Date(t.value).getTime()));
+    t.removeAttribute('aria-invalid');
+    setTimeout(() => { if (t.isConnected) drawTimes(w); });
+  }
   if (e.target.dataset.field === 'name' && w && e.target.isConnected) {
     const h = e.target.parentElement;
     setTimeout(() => { if (h.isConnected) h.innerHTML = titleButton(w); });
@@ -424,8 +514,21 @@ app.addEventListener('focusout', e => {
 });
 app.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.field === 'name') e.target.blur(); });
 app.addEventListener('click', e => {
-  if (e.target.type === 'date' && e.target.showPicker) try { e.target.showPicker(); } catch (err) { /* the phone opens its own */ }
+  const t = e.target, w = current();
+  if (!t.dataset.time) return;
+  // Adding an end to an older workout: begin at one hour, then adjust.
+  if (t.dataset.time === 'end' && !w.end && !w.running && w.start) applyTimes(w, { start: w.start, end: w.start + HOUR, running: false });
+  if (t.showPicker) try { t.showPicker(); } catch (err) { /* the phone opens its own */ }
 });
+
+// Keep the clock moving, also after the phone has been asleep.
+function tick() {
+  const w = current();
+  if (closeForgotten()) return w && location.hash.startsWith('#/w/') ? render() : undefined;
+  if (w && w.running && app.querySelector('.clock')) drawClock(w);
+}
+setInterval(tick, 10000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
 app.addEventListener('submit', e => {
   e.preventDefault();
