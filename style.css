@@ -95,6 +95,28 @@ h1.title { font-size: clamp(42px, 14vw, 60px); margin: 14px 0 22px -2px; }
 .times + .main { margin-top: 12px; }
 .delete { display: block; margin: 26px auto 0; color: var(--soft); }
 
+/* three-dot menu */
+.dots { display: flex; align-items: center; justify-content: center; }
+.dots circle { fill: var(--soft); }
+.menu { width: 100%; max-width: 520px; margin: auto auto 0; padding: 12px 24px calc(20px + env(safe-area-inset-bottom)); border: 0; border-top: 1px solid var(--ink); background: var(--band); color: var(--ink); }
+.menu::backdrop { background: rgb(0 0 0 / .4); }
+.menu-head { display: flex; align-items: center; justify-content: space-between; font-size: 18px; }
+.menu > button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding-right: 4px; border-top: 1px solid var(--line); font-size: 13px; }
+.menu .bad { color: var(--bad); }
+.menu path, .order path { stroke: var(--soft); }
+.minus circle { fill: none; }
+.minus circle, .menu .minus path, .order .minus path { stroke: var(--bad); }
+
+/* exercise order: small icons with a finger-sized tap area */
+h1.order-title { font-size: 26px; letter-spacing: -.02em; margin: 6px 0 14px; }
+.order { list-style: none; margin: 0 -24px; padding: 0; border-top: 1px solid var(--ink); }
+.order li { display: flex; align-items: center; min-height: 44px; padding: 0 24px; border-bottom: 1px solid var(--line); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.order li span { flex: 1; padding: 6px 0; font-size: 18px; letter-spacing: -.02em; line-height: 1.05; overflow-wrap: anywhere; }
+.order li button { flex: none; display: flex; align-items: center; width: 44px; }
+.order li button:first-child { margin-right: -20px; }
+.order .grip { justify-content: flex-end; cursor: grab; touch-action: none; }
+.order .held { background: var(--band); outline: 1px solid var(--ink); outline-offset: -1px; }
+
 /* graph: the axes stay still while the plots scroll */
 .chart { display: flex; border-top: 1px solid var(--line); padding-top: 4px; }
 .axes { flex: none; width: 36px; }

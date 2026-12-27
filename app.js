@@ -300,7 +300,8 @@ function workoutPage(w) {
     <div class="times">${row('start', 'Start')}${row('end', 'End')}</div>
     ${w.items.map((i, n) => `<section class="item" data-item="${n}"></section>`).join('')}
     <button class="main" data-go="#/add/${esc(w.id)}">Add exercise</button>
-    <button class="link delete" data-do="delete-workout">Delete workout</button>`;
+    <button class="link delete" data-do="delete-workout">Delete workout</button>
+    <dialog class="menu"></dialog>`;
   drawTimes(w);
   w.items.forEach((i, n) => drawItem(w, n));
 }
@@ -308,7 +309,7 @@ function workoutPage(w) {
 function drawItem(w, n) {
   const item = w.items[n], ex = exercise(item.ex), unit = unitOf(item.ex), last = lastTime(item.ex, w);
   const card = app.querySelector(`[data-item="${n}"]`), repsName = ex.reps || 'Reps';
-  card.innerHTML = `<div class="item-head">${iconSvg(ex)}<h3>${esc(ex.name)}</h3><button class="x" data-do="delete-item" aria-label="Remove ${esc(ex.name)}">×</button></div>
+  card.innerHTML = `<div class="item-head">${iconSvg(ex)}<h3>${esc(ex.name)}</h3><button class="x dots" data-do="menu" aria-label="Options for ${esc(ex.name)}"><svg width="15" height="3" aria-hidden="true"><circle cx="1.5" cy="1.5" r="1.2"/><circle cx="7.5" cy="1.5" r="1.2"/><circle cx="13.5" cy="1.5" r="1.2"/></svg></button></div>
     <div class="row names caps"><span class="n">Set</span><span><button class="unit caps" data-do="unit" aria-label="Weight in ${unit}. Tap to change.">${unit}</button></span><span>${shortReps(ex)}</span><span class="memo-name">Notes</span><span></span></div>
     ${item.sets.map((s, k) => {
       const p = last[k], hintW = p && p.w !== null ? fmt(inUnit(p.w, p.u, unit)) : '–', hintR = p ? fmt(p.r) : '–', hintN = p ? p.n : '';
@@ -321,6 +322,90 @@ function drawItem(w, n) {
     <button class="link add" data-do="add-set">+ Add set</button><div class="chart-box"></div>`;
   drawChart(card, item.ex, w);
 }
+
+// The small menu behind the three dots.
+function openMenu(w, n) {
+  const menu = app.querySelector('.menu'), name = esc(exercise(w.items[n].ex).name);
+  menu.dataset.item = n;
+  menu.setAttribute('aria-label', `Options for ${exercise(w.items[n].ex).name}`);
+  menu.innerHTML = `<div class="menu-head"><span class="serif">${name}</span><button class="x" data-do="close-menu" aria-label="Close">×</button></div>
+    ${w.items.length > 1 ? `<button data-go="#/order/${esc(w.id)}">Move${GRIP}</button>` : ''}
+    <button class="bad" data-do="delete-item">Delete${MINUS}</button>`;
+  menu.showModal();
+}
+
+/* ---------- exercise order page ---------- */
+const GRIP = '<svg width="11" height="7" aria-hidden="true"><path d="M0 .5H11M0 3.5H11M0 6.5H11"/></svg>';
+const MINUS = '<svg class="minus" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5.4"/><path d="M3.6 6H8.4"/></svg>';
+// Works on a list of positions, so the workout itself only changes when Done is tapped.
+let order = null;
+function orderPage(w) {
+  order = { items: [...w.items], keys: w.items.map((i, k) => k) };
+  app.innerHTML = `<div class="top"><button class="link" data-go="#/w/${esc(w.id)}">Cancel</button><button class="link" data-do="save-order">Done</button></div>
+    <h1 class="order-title">Exercise <i>order</i></h1><ul class="order"></ul>`;
+  drawOrder();
+}
+function drawOrder() {
+  app.querySelector('.order').innerHTML = order.keys.map(k => {
+    const name = esc(exercise(order.items[k].ex).name);
+    return `<li data-key="${k}"><button data-do="order-remove" aria-label="Remove ${name}">${MINUS}</button><span class="serif">${name}</span><button class="grip" aria-label="Move ${name}. Drag, or use the up and down arrow keys.">${GRIP}</button></li>`;
+  }).join('');
+}
+function removeFromOrder(key) {
+  const mine = order, at = order.keys.indexOf(key);
+  order.keys.splice(at, 1);
+  drawOrder();
+  toast(`${exercise(order.items[key].ex).name} removed`, () => {
+    if (order !== mine) return;
+    order.keys.splice(Math.min(at, order.keys.length), 0, key);
+    drawOrder();
+  });
+}
+function saveOrder(w) {
+  const { items, keys } = order, page = `#/w/${w.id}`;
+  toastBox.hidden = true;
+  if (keys.length !== items.length || keys.some((k, n) => k !== n))
+    undoable(keys.length < items.length ? 'Exercises updated' : 'Order saved', () => { w.items = keys.map(k => items[k]); w.sample = false; }, page);
+  go(page);
+}
+
+// Dragging: the neighbours step aside, and the row being held stays under the finger.
+let held = null;
+const readOrder = () => { order.keys = [...app.querySelectorAll('.order li')].map(li => Number(li.dataset.key)); };
+function shift(li, up) {
+  const other = up ? li.previousElementSibling : li.nextElementSibling;
+  if (other) li.parentElement.insertBefore(other, up ? li.nextElementSibling : li);
+  return !!other;
+}
+app.addEventListener('pointerdown', e => {
+  const grip = e.target.closest('.grip');
+  if (!grip || held || e.button) return;
+  held = { li: grip.parentElement, pointer: e.pointerId };
+  held.li.classList.add('held');
+});
+addEventListener('pointermove', e => {
+  if (!held || e.pointerId !== held.pointer) return;
+  const middle = el => { const b = el.getBoundingClientRect(); return b.top + b.height / 2; };
+  const { li } = held;
+  while (li.previousElementSibling && e.clientY < middle(li.previousElementSibling)) shift(li, true);
+  while (li.nextElementSibling && e.clientY > middle(li.nextElementSibling)) shift(li, false);
+  if (e.clientY < 60) scrollBy(0, -10);
+  if (e.clientY > innerHeight - 60) scrollBy(0, 10);
+});
+function letGo(e) {
+  if (!held || e.pointerId !== held.pointer) return;
+  held.li.classList.remove('held');
+  if (held.li.isConnected && order) readOrder();
+  held = null;
+}
+addEventListener('pointerup', letGo);
+addEventListener('pointercancel', letGo);
+app.addEventListener('keydown', e => {
+  const grip = e.target.closest('.grip');
+  if (!grip || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  e.preventDefault();
+  if (shift(grip.parentElement, e.key === 'ArrowUp')) readOrder();
+});
 
 /* ---------- exercise bank ---------- */
 let filter = { text: '', part: '' };
@@ -393,8 +478,8 @@ function toast(text, undo) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { toastBox.hidden = true; }, undo ? 8000 : 4000);
 }
-function undoable(text, change) {
-  const before = JSON.stringify(db), page = location.hash;
+function undoable(text, change, page = location.hash) {
+  const before = JSON.stringify(db);
   change();
   if (save()) toast(text, () => { db = clean(JSON.parse(before)); save(); go(page); });
 }
@@ -409,8 +494,10 @@ function render() {
   const kept = db.workouts.filter(w => w.id === id || w.items.length || w.name);
   if (kept.length !== db.workouts.length) { db.workouts = kept; save(); }
   const w = id && workout(id);
+  order = held = null;
   if (page === 'w' && w) workoutPage(w);
   else if (page === 'add' && w) bankPage(w);
+  else if (page === 'order' && w) orderPage(w);
   else if (page === 'backup') backupPage();
   else logPage();
   scrollTo(0, 0);
@@ -421,9 +508,10 @@ const current = () => workout(location.hash.split('/')[2]);
 
 /* ---------- taps and typing ---------- */
 app.addEventListener('click', e => {
+  if (e.target.matches('.menu')) return e.target.close(); // a tap outside the menu
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.go) return go(b.dataset.go);
+  if (b.dataset.go) { if (order) toastBox.hidden = true; return go(b.dataset.go); }
   const w = current();
   if (b.dataset.pick) return pick(w, b.dataset.pick);
   if (b.dataset.part !== undefined) {
@@ -446,6 +534,10 @@ app.addEventListener('click', e => {
     }
     case 'clear-samples': undoable('Examples removed', () => { db.workouts = db.workouts.filter(x => !x.sample); }); return render();
     case 'delete-workout': undoable('Workout deleted', () => { db.workouts = db.workouts.filter(x => x !== w); }); return go('#/');
+    case 'menu': return openMenu(w, n);
+    case 'close-menu': return card.close();
+    case 'order-remove': return removeFromOrder(Number(b.parentElement.dataset.key));
+    case 'save-order': return saveOrder(w);
     case 'delete-item': undoable('Exercise removed', () => { w.items.splice(n, 1); }); return workoutPage(w);
     case 'delete-set': undoable('Set removed', () => { item.sets.splice(k, 1); }); return drawItem(w, n);
     case 'add-set': {
