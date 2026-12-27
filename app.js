@@ -358,9 +358,13 @@ function drawTimes(w) {
 function drawClock(w) {
   app.querySelector('.clock').textContent = w.running || minutes(w) ? `${minutes(w)} min` : '';
 }
+// The top row stays on screen, so the log is always one tap away.
+const topRow = w => w.running
+  ? '<button class="link" data-go="#/">Log</button><span class="clock caps soft"></span><button class="link finish" data-do="finish"><span>Finish</span></button>'
+  : '<button class="check" data-go="#/" aria-label="Back to log"><span><svg width="13" height="11" aria-hidden="true"><path d="M1 6L4.7 9.7L12 1.3"/></svg></span></button><span class="clock caps soft"></span><span class="check"></span>';
 function workoutPage(w) {
   const row = (which, name) => `<label class="when"><span>${name}</span><span class="soft"></span><input type="datetime-local" data-time="${which}" aria-label="${name} date and time"></label>`;
-  app.innerHTML = `<div class="top${w.running ? ' pinned' : ''}"><button class="link" data-go="#/">Log</button><span class="clock caps soft"></span>${w.running ? '<button class="link finish" data-do="finish"><span>Finish</span></button>' : '<button class="link" data-go="#/">Done</button>'}</div>
+  app.innerHTML = `<div class="top pinned">${topRow(w)}</div>
     <h1 class="title">${titleButton(w)}</h1>
     <div class="times">${row('start', 'Start')}${row('end', 'End')}</div>
     ${w.items.map((i, n) => `<section class="item" data-item="${n}"></section>`).join('')}
@@ -443,7 +447,7 @@ const MINUS = '<svg class="minus" width="15" height="15" aria-hidden="true"><cir
 let order = null;
 function orderPage(w) {
   order = { items: [...w.items], keys: w.items.map((i, k) => k) };
-  app.innerHTML = `<div class="top"><button class="link" data-go="#/w/${esc(w.id)}">Cancel</button><button class="link" data-do="save-order">Done</button></div>
+  app.innerHTML = `<div class="top pinned"><button class="link" data-go="#/w/${esc(w.id)}">Cancel</button><button class="link" data-do="save-order">Done</button></div>
     <h1 class="order-title">Exercise <i>order</i></h1><ul class="order"></ul>`;
   drawOrder();
 }
@@ -512,7 +516,7 @@ function follow() {
 // Long lists scroll while a row is held near the top or bottom of the screen.
 function edgeScroll() {
   if (!held) return;
-  const by = held.y < 60 ? -6 : held.y > innerHeight - 60 ? 6 : 0, was = scrollY;
+  const by = held.y < app.querySelector('.pinned').getBoundingClientRect().bottom + 16 ? -6 : held.y > innerHeight - 60 ? 6 : 0, was = scrollY;
   if (by) scrollBy(0, by);
   if (scrollY !== was) follow();
   requestAnimationFrame(edgeScroll);
@@ -549,7 +553,7 @@ app.addEventListener('keydown', e => {
 let filter = { text: '', part: '' };
 function bankPage(w) {
   filter = { text: '', part: '' };
-  app.innerHTML = `<div class="top"><button class="link" data-go="#/w/${esc(w.id)}">Cancel</button><button class="link" data-do="new-exercise">+ New exercise</button></div>
+  app.innerHTML = `<div class="top pinned"><button class="link" data-go="#/w/${esc(w.id)}">Cancel</button><button class="link" data-do="new-exercise">+ New exercise</button></div>
     <input class="search" type="search" placeholder="Search exercises" aria-label="Search exercises" autocomplete="off">
     <div class="parts">${['', ...PARTS].map(p => `<button class="caps" data-part="${p}" aria-pressed="${!p}">${p || 'All'}</button>`).join('')}</div>
     <div id="new"></div><div id="bank"></div>`;
@@ -754,10 +758,7 @@ function applyTimes(w, next) {
   save(w);
   drawTimes(w);
   if (day !== w.date) w.items.forEach((i, n) => drawItem(w, n));
-  if (on && !w.running) {
-    app.querySelector('.pinned').classList.remove('pinned');
-    app.querySelector('[data-do="finish"]').outerHTML = '<button class="link" data-go="#/">Done</button>';
-  }
+  if (on && !w.running) { app.querySelector('.pinned').innerHTML = topRow(w); drawClock(w); }
 }
 
 app.addEventListener('focusout', e => {

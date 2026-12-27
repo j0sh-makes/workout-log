@@ -61,9 +61,12 @@ h1 { font-size: clamp(52px, 19vw, 84px); margin: 20px 0 26px -3px; overflow-wrap
 .entry small { display: block; font-size: 13px; line-height: 1.6; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* workout */
-/* during a workout the top bar, with Finish, stays on screen */
+/* the top row stays on screen */
 html { scroll-padding-top: calc(60px + env(safe-area-inset-top)); }
 .pinned { position: sticky; top: 0; z-index: 2; margin: calc(-14px - env(safe-area-inset-top)) -24px 0; padding: calc(4px + env(safe-area-inset-top)) 24px 4px; background: var(--page); border-bottom: 1px solid var(--line); }
+.check { width: 44px; height: 44px; margin: 0 -6px; display: flex; align-items: center; justify-content: center; }
+.check span { width: 32px; height: 32px; border-radius: 50%; background: var(--button); display: flex; align-items: center; justify-content: center; }
+.check path { fill: none; stroke: var(--on-button); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .finish span { display: block; padding: 7px 12px 7px 14px; line-height: 18px; background: var(--button); color: var(--on-button); }
 .times { border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
 .when:last-child { border-bottom: 0 !important; }
