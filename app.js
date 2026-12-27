@@ -242,6 +242,7 @@ function drawChart(card, ex, w) {
 }
 
 /* ---------- log page ---------- */
+const TRASH = '<svg width="17" height="19" aria-hidden="true"><path d="M1 4H16M5.8 4V1.8Q5.8 1 6.6 1H10.4Q11.2 1 11.2 1.8V4M2.8 4L3.6 16.6Q3.7 18 5 18H12Q13.3 18 13.4 16.6L14.2 4M6.7 7.5L7 14.5M10.3 7.5L10 14.5"/></svg>';
 function logPage() {
   const now = new Date(), today = iso(now);
   const monday = iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7));
@@ -272,11 +273,72 @@ function logPage() {
     for (const w of list) {
       const d = toDate(w.date);
       const lines = w.items.map(i => { const c = i.sets.filter(done).length; return `<small>${c ? c + 'x ' : ''}${esc(exercise(i.ex).name)}</small>`; }).join('');
-      html += `<button class="entry" data-go="#/w/${esc(w.id)}"><span class="date"><b class="serif">${d.getDate()}</b><span class="caps soft">${show(d, { weekday: 'short' })}</span></span><span><span class="entry-head"><span class="name serif">${headline(w.name || 'Workout')}</span><span class="soft time">${w.running ? 'Now' : minutes(w) ? minutes(w) + ' min' : ''}</span></span>${lines}</span></button>`;
+      html += `<div class="swipe" data-workout="${esc(w.id)}"><button class="trash" data-do="delete-workout" aria-label="Delete">${TRASH}</button><button class="entry" data-go="#/w/${esc(w.id)}"><span class="date"><b class="serif">${d.getDate()}</b><span class="caps soft">${show(d, { weekday: 'short' })}</span></span><span><span class="entry-head"><span class="name serif">${headline(w.name || 'Workout')}</span><span class="soft time">${w.running ? 'Now' : minutes(w) ? minutes(w) + ' min' : ''}</span></span>${lines}</span></button></div>`;
     }
     html += '</div>';
   }
-  app.innerHTML = html;
+  app.innerHTML = html + '<dialog class="menu"></dialog>';
+}
+
+// Swiping a workout left shows the trash can. Swiping never deletes anything by itself.
+const TRASH_WIDTH = 64;
+let swipe = null, swiped = false;
+const openSwipe = () => app.querySelector('.swipe.open');
+function closeSwipe() { const row = openSwipe(); if (row) row.classList.remove('open'); }
+app.addEventListener('pointerdown', e => {
+  swiped = false;
+  const entry = e.target.closest('.entry');
+  if (!entry || swipe || e.button) return;
+  const row = entry.parentElement;
+  swipe = { entry, row, pointer: e.pointerId, x: e.clientX, y: e.clientY, from: row.classList.contains('open') ? -TRASH_WIDTH : 0, at: 0, on: false };
+});
+addEventListener('pointermove', e => {
+  if (!swipe || e.pointerId !== swipe.pointer) return;
+  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+  if (!swipe.on) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+    if (Math.abs(dx) <= Math.abs(dy)) { swipe = null; return; } // scrolling up or down
+    swipe.on = swiped = true;
+    if (openSwipe() !== swipe.row) closeSwipe();
+    swipe.entry.setPointerCapture(e.pointerId);
+    swipe.row.classList.add('moving');
+  }
+  swipe.at = Math.max(-TRASH_WIDTH - 12, Math.min(0, swipe.from + dx));
+  swipe.entry.style.transform = `translateX(${swipe.at}px)`;
+});
+function endSwipe(e) {
+  if (!swipe || e.pointerId !== swipe.pointer) return;
+  const { entry, row, from, at, on } = swipe;
+  swipe = null;
+  if (!on) return;
+  row.classList.remove('moving');
+  row.classList.toggle('open', e.type === 'pointercancel' ? from < 0 : from < 0 ? at < from + 20 : at < -20);
+  entry.style.transform = '';
+}
+addEventListener('pointerup', endSwipe);
+addEventListener('pointercancel', endSwipe);
+// The tap that ends a swipe, or that puts an open workout back, shouldn't also open something.
+app.addEventListener('click', e => {
+  const open = openSwipe();
+  if (!swiped && (!open || e.target.closest('.trash, .menu'))) return;
+  if (!swiped) closeSwipe();
+  swiped = false;
+  e.stopPropagation();
+  e.preventDefault();
+}, true);
+
+let askedAt = 0;
+function askDelete(w) {
+  const menu = app.querySelector('.menu');
+  menu.dataset.workout = w.id;
+  menu.setAttribute('aria-label', 'Delete workout');
+  menu.innerHTML = `<div class="ask"><h3>Are you sure you want to delete this workout?</h3>
+    <p class="soft">${esc(w.name.trim() || 'Workout')}, ${show(toDate(w.date), { weekday: 'short', day: 'numeric', month: 'short' })}.${logged(w) ? ' Its sets will also leave your graphs.' : ''}</p>
+    <div class="two"><button class="caps yes" data-do="confirm-delete">Delete</button><button class="caps" data-do="keep-workout" autofocus>Keep it</button></div></div>`;
+  const row = openSwipe();
+  menu.onclose = () => { if (row) row.classList.remove('open'); };
+  menu.showModal();
+  askedAt = performance.now();
 }
 
 /* ---------- workout page ---------- */
@@ -561,22 +623,24 @@ function undoable(text, change, page = location.hash) {
 }
 
 /* ---------- moving between pages ---------- */
-let showItem = null;
+let showItem = null, shown = null;
 function go(hash) { if (location.hash === hash || (!location.hash && hash === '#/')) render(); else location.hash = hash; }
 function render() {
+  const here = location.hash || '#/', place = here === shown ? scrollY : 0;
+  shown = here;
   const [, page, id] = location.hash.split('/');
   // Opening a workout and leaving it empty shouldn't add it to the log.
   closeForgotten();
   const kept = db.workouts.filter(w => w.id === id || w.items.length || w.name);
   if (kept.length !== db.workouts.length) { db.workouts = kept; save(); }
   const w = id && workout(id);
-  order = held = null;
+  order = held = swipe = null;
   if (page === 'w' && w) workoutPage(w);
   else if (page === 'add' && w) bankPage(w);
   else if (page === 'order' && w) orderPage(w);
   else if (page === 'backup') backupPage();
   else logPage();
-  scrollTo(0, 0);
+  scrollTo(0, place); // redrawing the same page, such as after Undo, keeps your place
   if (page === 'w' && showItem !== null) { const c = app.querySelector(`[data-item="${showItem}"]`); if (c) c.scrollIntoView(); }
   showItem = null;
 }
@@ -584,6 +648,7 @@ const current = () => workout(location.hash.split('/')[2]);
 
 /* ---------- taps and typing ---------- */
 app.addEventListener('click', e => {
+  if (e.target.closest('.menu') && performance.now() - askedAt < 350) return; // an accidental double tap
   if (e.target.matches('.menu')) return e.clientY < e.target.getBoundingClientRect().top ? e.target.close() : undefined; // a tap outside the menu
   const b = e.target.closest('button');
   if (!b) return;
@@ -609,7 +674,14 @@ app.addEventListener('click', e => {
       return h.firstElementChild.focus();
     }
     case 'clear-samples': undoable('Examples removed', () => { db.workouts = db.workouts.filter(x => !x.sample); }); return render();
-    case 'delete-workout': undoable('Workout deleted', () => { db.workouts = db.workouts.filter(x => x !== w); }); return go('#/');
+    case 'delete-workout': return askDelete(w || workout(b.parentElement.dataset.workout));
+    case 'keep-workout': closeSwipe(); return b.closest('dialog').close();
+    case 'confirm-delete': {
+      const menu = b.closest('dialog'), id = menu.dataset.workout;
+      menu.close();
+      undoable('Workout deleted', () => { db.workouts = db.workouts.filter(x => x.id !== id); });
+      return go('#/');
+    }
     case 'menu': return openMenu(w, n);
     case 'edit-item': return editForm(w, n);
     case 'close-menu': return card.close();
