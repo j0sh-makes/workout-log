@@ -75,7 +75,7 @@ function load() {
     }
     catch (e) { try { localStorage.setItem(KEY + '-damaged', raw); } catch (e2) { /* nothing more to do */ } }
   }
-  return { v: 1, workouts: BLANK ? [] : samples(), custom: [], units: {}, lastUnit: 'kg' };
+  return { v: 1, workouts: BLANK ? [] : samples(), custom: [], names: {}, units: {}, lastUnit: 'kg' };
 }
 
 function save(edited) {
@@ -89,7 +89,7 @@ function clean(d) {
   if (!d || !Array.isArray(d.workouts) || !Array.isArray(d.custom)) throw new Error('Not a workout backup');
   const unit = u => u === 'lb' ? 'lb' : 'kg';
   const num = n => typeof n === 'number' && isFinite(n) && n >= 0 ? n : null;
-  const out = { v: 1, custom: [], workouts: [], units: {}, lastUnit: unit(d.lastUnit) };
+  const out = { v: 1, custom: [], names: {}, workouts: [], units: {}, lastUnit: unit(d.lastUnit) };
   for (const c of d.custom) out.custom.push({ id: String(c.id), name: String(c.name), part: PARTS.includes(c.part) ? c.part : PARTS[0] });
   const known = new Set([...BANK, ...out.custom].map(e => e.id));
   for (const w of d.workouts) {
@@ -101,6 +101,7 @@ function clean(d) {
     });
   }
   for (const [k, u] of Object.entries(d.units || {})) if (known.has(k)) out.units[k] = unit(u);
+  for (const e of BANK) if (d.names && typeof d.names[e.id] === 'string' && d.names[e.id]) out.names[e.id] = d.names[e.id];
   return out;
 }
 
@@ -118,7 +119,9 @@ function samples() {
 
 /* ---------- looking things up ---------- */
 const shortReps = ex => ex.reps === 'Seconds' ? 'Sec' : ex.reps || 'Reps';
-const exercise = id => BANK.find(e => e.id === id) || db.custom.find(e => e.id === id);
+// Built-in exercises keep their original name in the bank; a changed name is stored in db.names.
+const exercises = () => [...BANK.map(e => db.names[e.id] ? { ...e, name: db.names[e.id] } : e), ...db.custom];
+const exercise = id => exercises().find(e => e.id === id);
 const workout = id => db.workouts.find(w => w.id === id);
 const inOrder = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.start || a.created) - (b.start || b.created);
 const unitOf = ex => db.units[ex] || db.lastUnit;
@@ -269,7 +272,7 @@ function logPage() {
     for (const w of list) {
       const d = toDate(w.date);
       const lines = w.items.map(i => { const c = i.sets.filter(done).length; return `<small>${c ? c + 'x ' : ''}${esc(exercise(i.ex).name)}</small>`; }).join('');
-      html += `<button class="entry" data-go="#/w/${esc(w.id)}"><span class="date"><b class="serif">${d.getDate()}</b><span class="caps soft">${show(d, { weekday: 'short' })}</span></span><span><span class="name serif">${headline(w.name || 'Workout')}</span>${lines}</span><span class="soft time">${w.running ? 'Now' : minutes(w) ? minutes(w) + ' min' : ''}</span></button>`;
+      html += `<button class="entry" data-go="#/w/${esc(w.id)}"><span class="date"><b class="serif">${d.getDate()}</b><span class="caps soft">${show(d, { weekday: 'short' })}</span></span><span><span class="entry-head"><span class="name serif">${headline(w.name || 'Workout')}</span><span class="soft time">${w.running ? 'Now' : minutes(w) ? minutes(w) + ' min' : ''}</span></span>${lines}</span></button>`;
     }
     html += '</div>';
   }
@@ -295,7 +298,7 @@ function drawClock(w) {
 }
 function workoutPage(w) {
   const row = (which, name) => `<label class="when"><span>${name}</span><span class="soft"></span><input type="datetime-local" data-time="${which}" aria-label="${name} date and time"></label>`;
-  app.innerHTML = `<div class="top"><button class="link" data-go="#/">Log</button><span class="clock caps soft"></span>${w.running ? '<button class="link" data-do="finish">Finish</button>' : '<button class="link" data-go="#/">Done</button>'}</div>
+  app.innerHTML = `<div class="top${w.running ? ' pinned' : ''}"><button class="link" data-go="#/">Log</button><span class="clock caps soft"></span>${w.running ? '<button class="link finish" data-do="finish"><span>Finish</span></button>' : '<button class="link" data-go="#/">Done</button>'}</div>
     <h1 class="title">${titleButton(w)}</h1>
     <div class="times">${row('start', 'Start')}${row('end', 'End')}</div>
     ${w.items.map((i, n) => `<section class="item" data-item="${n}"></section>`).join('')}
@@ -329,12 +332,49 @@ function openMenu(w, n) {
   menu.dataset.item = n;
   menu.setAttribute('aria-label', `Options for ${exercise(w.items[n].ex).name}`);
   menu.innerHTML = `<div class="menu-head"><span class="serif">${name}</span><button class="x" data-do="close-menu" aria-label="Close">×</button></div>
+    <button data-do="edit-item">Edit${PEN}</button>
     ${w.items.length > 1 ? `<button data-go="#/order/${esc(w.id)}">Move${GRIP}</button>` : ''}
     <button class="bad" data-do="delete-item">Delete${MINUS}</button>`;
   menu.showModal();
 }
 
+// Changing a name. Workouts point to the exercise itself, so its sets and graph stay with it.
+const named = name => exercises().find(e => e.name.toLowerCase() === name.toLowerCase());
+function editForm(w, n) {
+  const menu = app.querySelector('.menu');
+  menu.innerHTML = `<form class="edit"><div class="top"><button type="button" class="link" data-do="close-menu">Cancel</button><button class="link">Save</button></div>
+    <input class="serif" name="name" aria-label="Exercise name" maxlength="60" autocomplete="off" enterkeyhint="done" value="${esc(exercise(w.items[n].ex).name)}">
+    <p class="soft" role="status">Changes the name in every workout. Your sets and graph stay the same.</p></form>`;
+  const box = menu.querySelector('input');
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
+}
+function renameExercise(w, n, form) {
+  const id = w.items[n].ex, name = form.name.value.replace(/\s+/g, ' ').trim(), same = name && named(name);
+  if (!name || (same && same.id !== id)) {
+    form.name.setAttribute('aria-invalid', 'true');
+    form.querySelector('p').textContent = name ? 'Another exercise already has that name.' : 'Type a name.';
+    return form.name.focus();
+  }
+  form.closest('dialog').close();
+  if (name === exercise(id).name) return;
+  undoable('Name changed', () => {
+    const own = db.custom.find(e => e.id === id);
+    if (own) own.name = name;
+    else if (name === BANK.find(e => e.id === id).name) delete db.names[id];
+    else db.names[id] = name;
+  });
+  drawItem(w, n);
+}
+// Keeps the menu above the phone's keyboard.
+function liftMenu() {
+  const menu = app.querySelector('.menu[open]'), v = window.visualViewport;
+  if (menu) menu.style.marginBottom = `${Math.max(0, innerHeight - v.height - v.offsetTop)}px`;
+}
+if (window.visualViewport) for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, liftMenu);
+
 /* ---------- exercise order page ---------- */
+const PEN = '<svg width="13" height="13" aria-hidden="true"><path fill="none" d="M1.5 11.5l.6-2.6L9.4 1.6l2 2-7.3 7.3z"/></svg>';
 const GRIP = '<svg width="11" height="7" aria-hidden="true"><path d="M0 .5H11M0 3.5H11M0 6.5H11"/></svg>';
 const MINUS = '<svg class="minus" width="15" height="15" aria-hidden="true"><circle cx="7.5" cy="7.5" r="6.9"/><path d="M4.5 7.5H10.5"/></svg>';
 // Works on a list of positions, so the workout itself only changes when Done is tapped.
@@ -455,7 +495,7 @@ function bankPage(w) {
 }
 function drawBank() {
   const words = filter.text.toLowerCase().split(/\s+/).filter(Boolean);
-  const all = [...BANK, ...db.custom].filter(e => (!filter.part || e.part === filter.part) && words.every(t => e.name.toLowerCase().includes(t)));
+  const all = exercises().filter(e => (!filter.part || e.part === filter.part) && words.every(t => e.name.toLowerCase().includes(t)));
   document.getElementById('bank').innerHTML = PARTS.map(p => {
     const list = all.filter(e => e.part === p).sort((a, b) => a.name.localeCompare(b.name));
     return list.length ? `<h2>${p}</h2><div class="bank">${list.map(e => `<button data-pick="${esc(e.id)}">${iconSvg(e)}<span class="serif">${esc(e.name)}</span></button>`).join('')}</div>` : '';
@@ -544,7 +584,7 @@ const current = () => workout(location.hash.split('/')[2]);
 
 /* ---------- taps and typing ---------- */
 app.addEventListener('click', e => {
-  if (e.target.matches('.menu')) return e.target.close(); // a tap outside the menu
+  if (e.target.matches('.menu')) return e.clientY < e.target.getBoundingClientRect().top ? e.target.close() : undefined; // a tap outside the menu
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.go) { if (order) toastBox.hidden = true; return go(b.dataset.go); }
@@ -571,6 +611,7 @@ app.addEventListener('click', e => {
     case 'clear-samples': undoable('Examples removed', () => { db.workouts = db.workouts.filter(x => !x.sample); }); return render();
     case 'delete-workout': undoable('Workout deleted', () => { db.workouts = db.workouts.filter(x => x !== w); }); return go('#/');
     case 'menu': return openMenu(w, n);
+    case 'edit-item': return editForm(w, n);
     case 'close-menu': return card.close();
     case 'order-remove': return removeFromOrder(Number(b.parentElement.dataset.key));
     case 'save-order': return saveOrder(w);
@@ -641,7 +682,10 @@ function applyTimes(w, next) {
   save(w);
   drawTimes(w);
   if (day !== w.date) w.items.forEach((i, n) => drawItem(w, n));
-  if (on && !w.running) app.querySelector('[data-do="finish"]').outerHTML = '<button class="link" data-go="#/">Done</button>';
+  if (on && !w.running) {
+    app.querySelector('.pinned').classList.remove('pinned');
+    app.querySelector('[data-do="finish"]').outerHTML = '<button class="link" data-go="#/">Done</button>';
+  }
 }
 
 app.addEventListener('focusout', e => {
@@ -680,9 +724,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) tick
 
 app.addEventListener('submit', e => {
   e.preventDefault();
+  if (e.target.matches('.edit')) return renameExercise(current(), Number(e.target.closest('.menu').dataset.item), e.target);
   const name = e.target.name.value.trim(), part = e.target.part.value;
   if (!name) return;
-  let ex = [...BANK, ...db.custom].find(x => x.name.toLowerCase() === name.toLowerCase());
+  let ex = named(name);
   if (!ex) { ex = { id: 'my-' + uid(), name, part }; db.custom.push(ex); save(); }
   pick(current(), ex.id);
 });
