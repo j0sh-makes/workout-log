@@ -1,6 +1,6 @@
 'use strict';
 const KEY = 'workout-log';
-const COLORS = ['#257de0', '#f47230', '#00a884', '#d99500', '#e0558f', '#6a4ce2', '#3b9a2f', '#e04545'];
+const COLORS = 8; // --c0 to --c7 in style.css
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
 
@@ -106,21 +106,21 @@ function chart(ex, w) {
   const days = history(ex, w), unit = unitOf(ex);
   if (!days.length) return '';
   const long = days.some(d => d.sets.some(o => o.w !== null && fmt(inUnit(o.w, o.u, unit)).length > 4));
-  const STEP = long ? 50 : 38, GAP = 24, H = 104, TOP = 30, BOTTOM = 84;
-  let x = 24;
+  const STEP = long ? 44 : 34, GAP = 26, H = 98, TOP = 30, BOTTOM = 82;
+  let x = 22;
   const dots = [], marks = [], colorOf = new Map();
   days.forEach((d, day) => {
     const from = x;
     for (const s of d.sets) {
       const kg = inUnit(s.w, s.u, unit);
-      if (kg !== null && !colorOf.has(kg)) colorOf.set(kg, COLORS[colorOf.size % COLORS.length]);
-      dots.push({ x, day, w: kg, r: s.r, c: kg === null ? '#7b8088' : colorOf.get(kg) });
+      if (kg !== null && !colorOf.has(kg)) colorOf.set(kg, `var(--c${colorOf.size % COLORS})`);
+      dots.push({ x, day, w: kg, r: s.r, c: kg === null ? 'var(--c0)' : colorOf.get(kg) });
       x += STEP;
     }
-    marks.push({ x: (from + x - STEP) / 2, text: toDate(d.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), single: d.sets.length === 1 });
+    marks.push({ x: (from + x - STEP) / 2, text: toDate(d.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), from: from - 20, wide: x - STEP - from + 40, now: d.id === w.id });
     x += GAP;
   });
-  const width = Math.max(x - GAP, 60);
+  const width = Math.max(x - GAP - STEP + 22, 60);
   const plot = (key, dated) => {
     const pts = dots.filter(d => d[key] !== null), vals = pts.map(d => d[key]);
     const lo = Math.min(...vals), hi = Math.max(...vals);
@@ -128,12 +128,13 @@ function chart(ex, w) {
     let lines = '', circles = '';
     pts.forEach((p, i) => {
       const q = pts[i - 1];
-      if (q && q.day === p.day) lines += `<line x1="${q.x}" y1="${y(q[key])}" x2="${p.x}" y2="${y(p[key])}" stroke="${q.c === p.c ? p.c : '#9a9ea6'}" stroke-width="3" stroke-linecap="round"/>`;
-      circles += `<circle cx="${p.x}" cy="${y(p[key])}" r="7" fill="${p.c}"/><text x="${p.x}" y="${y(p[key]) - 12}">${fmt(p[key])}</text>`;
+      if (q && q.day === p.day) lines += `<line x1="${q.x}" y1="${y(q[key])}" x2="${p.x}" y2="${y(p[key])}" style="stroke:${q.c === p.c ? p.c : 'var(--join)'}"/>`;
+      circles += `<circle cx="${p.x}" cy="${y(p[key])}" r="3.5" style="fill:${p.c}"/><text${marks[p.day].now ? ' class="now-text"' : ''} x="${p.x}" y="${y(p[key]) - 10}">${fmt(p[key])}</text>`;
     });
-    const dates = dated ? marks.map(m => `<text class="date" x="${m.x}" y="${H + 17}">${esc(m.text)}</text>`).join('') : '';
+    const dates = dated ? marks.map(m => `<text class="date${m.now ? ' now-text' : ''}" x="${m.x}" y="${H + 17}">${esc(m.text)}</text>`).join('') : '';
+    const band = marks.filter(m => m.now).map(m => `<rect class="now-day" x="${m.from}" y="0" width="${m.wide}" height="${dated ? H + 26 : H}" rx="14"/>`).join('');
     const label = days.map((d, n) => `${marks[n].text}: ${pts.filter(p => p.day === n).map(p => fmt(p[key])).join(', ')}`).join('. ');
-    return `<svg width="${width}" height="${dated ? H + 24 : H}" role="img" aria-label="${esc(label)}"><line class="base" x1="0" x2="${width}" y1="${H - 4}" y2="${H - 4}"/>${lines}${circles}${dates}</svg>`;
+    return `<svg width="${width}" height="${dated ? H + 26 : H}" role="img" aria-label="${esc(label)}">${band}${lines}${circles}${dates}</svg>`;
   };
   const weights = dots.some(d => d.w !== null) ? `<h4>Weight (${unit})</h4>${plot('w', false)}` : '';
   return `<div class="chart" tabindex="0" aria-label="Progress graph">${weights}<h4>${exercise(ex).reps || 'Reps'}</h4>${plot('r', true)}</div>`;
@@ -159,10 +160,14 @@ function logPage() {
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(w);
   }
+  const first = toDate(monday), strip = [0, 1, 2, 3, 4, 5, 6].map(n => {
+    const d = new Date(first.getFullYear(), first.getMonth(), first.getDate() + n), on = counted.some(w => w.date === iso(d));
+    return `<span class="${on ? 'on' : ''}${iso(d) === today ? ' now' : ''}">${esc(d.toLocaleDateString(undefined, { weekday: 'narrow' }))}<i></i></span>`;
+  }).join('');
   let html = `<div class="top"><h1>Log</h1><button class="link" data-go="#/backup">Backup</button></div>
-    <div class="counts"><div class="card"><b>${week}</b><span>this week</span></div><div class="card"><b>${month}</b><span>this month</span></div></div>
-    <button class="main wide" data-do="start">Start workout</button>`;
-  if (db.workouts.some(w => w.sample)) html += `<div class="card sample" style="margin-top:14px"><span>These are sample workouts</span><button class="link" data-do="clear-samples">Remove</button></div>`;
+    <div class="hero"><div class="counts"><div><b>${week}</b><span>this week</span></div><div><b>${month}</b><span>this month</span></div></div>
+    <div class="week" aria-hidden="true">${strip}</div><button class="main wide" data-do="start">Start workout</button></div>`;
+  if (db.workouts.some(w => w.sample)) html += `<div class="card sample"><span>These are sample workouts</span><button class="link" data-do="clear-samples">Remove</button></div>`;
   if (!db.workouts.length) html += `<p class="empty">Your workouts will appear here.</p>`;
   for (const [k, list] of groups) {
     const n = list.filter(logged).length;
