@@ -336,7 +336,7 @@ function openMenu(w, n) {
 
 /* ---------- exercise order page ---------- */
 const GRIP = '<svg width="11" height="7" aria-hidden="true"><path d="M0 .5H11M0 3.5H11M0 6.5H11"/></svg>';
-const MINUS = '<svg class="minus" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5.4"/><path d="M3.6 6H8.4"/></svg>';
+const MINUS = '<svg class="minus" width="15" height="15" aria-hidden="true"><circle cx="7.5" cy="7.5" r="6.9"/><path d="M4.5 7.5H10.5"/></svg>';
 // Works on a list of positions, so the workout itself only changes when Done is tapped.
 let order = null;
 function orderPage(w) {
@@ -352,6 +352,7 @@ function drawOrder() {
   }).join('');
 }
 function removeFromOrder(key) {
+  if (held) return;
   const mine = order, at = order.keys.indexOf(key);
   order.keys.splice(at, 1);
   drawOrder();
@@ -362,6 +363,7 @@ function removeFromOrder(key) {
   });
 }
 function saveOrder(w) {
+  if (held) return;
   const { items, keys } = order, page = `#/w/${w.id}`;
   toastBox.hidden = true;
   if (keys.length !== items.length || keys.some((k, n) => k !== n))
@@ -369,7 +371,7 @@ function saveOrder(w) {
   go(page);
 }
 
-// Dragging: the neighbours step aside, and the row being held stays under the finger.
+// Dragging: the row lifts and follows the finger, and the others slide aside to show where it will land.
 let held = null;
 const readOrder = () => { order.keys = [...app.querySelectorAll('.order li')].map(li => Number(li.dataset.key)); };
 function shift(li, up) {
@@ -380,23 +382,57 @@ function shift(li, up) {
 app.addEventListener('pointerdown', e => {
   const grip = e.target.closest('.grip');
   if (!grip || held || e.button) return;
-  held = { li: grip.parentElement, pointer: e.pointerId };
-  held.li.classList.add('held');
+  const li = grip.parentElement, rows = [...li.parentElement.children], from = rows.indexOf(li);
+  held = { li, rows, from, to: from, pointer: e.pointerId, y: e.clientY, startY: e.clientY + scrollY,
+    spots: rows.map(el => ({ top: el.offsetTop, height: el.offsetHeight })) };
+  rows.forEach(el => el.classList.toggle('slides', el !== li));
+  li.classList.add('held');
+  follow();
+  requestAnimationFrame(edgeScroll);
 });
+function follow() {
+  const { li, rows, from, spots } = held, me = spots[from], last = spots[spots.length - 1];
+  const up = spots[0].top - me.top, down = last.top + last.height - me.top - me.height;
+  const d = Math.max(up - 6, Math.min(down + 6, held.y + scrollY - held.startY));
+  held.to = from;
+  spots.forEach((spot, i) => {
+    const middle = spot.top + spot.height / 2;
+    if (i < from && me.top + d < middle) held.to = Math.min(held.to, i);
+    if (i > from && me.top + me.height + d > middle) held.to = i;
+  });
+  li.style.transform = `translateY(${d}px) scale(1.015)`;
+  rows.forEach((el, i) => {
+    if (el === li) return;
+    const move = i > from && i <= held.to ? -me.height : i < from && i >= held.to ? me.height : 0;
+    el.style.transform = move ? `translateY(${move}px)` : '';
+  });
+}
+// Long lists scroll while a row is held near the top or bottom of the screen.
+function edgeScroll() {
+  if (!held) return;
+  const by = held.y < 60 ? -6 : held.y > innerHeight - 60 ? 6 : 0, was = scrollY;
+  if (by) scrollBy(0, by);
+  if (scrollY !== was) follow();
+  requestAnimationFrame(edgeScroll);
+}
 addEventListener('pointermove', e => {
   if (!held || e.pointerId !== held.pointer) return;
-  const middle = el => { const b = el.getBoundingClientRect(); return b.top + b.height / 2; };
-  const { li } = held;
-  while (li.previousElementSibling && e.clientY < middle(li.previousElementSibling)) shift(li, true);
-  while (li.nextElementSibling && e.clientY > middle(li.nextElementSibling)) shift(li, false);
-  if (e.clientY < 60) scrollBy(0, -10);
-  if (e.clientY > innerHeight - 60) scrollBy(0, 10);
+  held.y = e.clientY;
+  follow();
 });
 function letGo(e) {
   if (!held || e.pointerId !== held.pointer) return;
-  held.li.classList.remove('held');
-  if (held.li.isConnected && order) readOrder();
+  const { li, rows, from, to } = held, was = li.getBoundingClientRect().top;
   held = null;
+  rows.forEach(el => { el.classList.remove('slides', 'held'); el.style.transform = ''; });
+  if (!li.isConnected || !order) return;
+  if (to !== from) {
+    li.parentElement.insertBefore(li, to > from ? rows[to].nextElementSibling : rows[to]);
+    readOrder();
+  }
+  // Settle into place.
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+    li.animate([{ transform: `translateY(${was - li.getBoundingClientRect().top}px)` }, { transform: 'none' }], { duration: 140, easing: 'ease-out' });
 }
 addEventListener('pointerup', letGo);
 addEventListener('pointercancel', letGo);
