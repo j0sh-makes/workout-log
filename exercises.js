@@ -77,6 +77,6 @@ function iconSvg(ex) {
   const plates = (ex.plates || []).map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="${p[2]}"/>`).join('');
   return `<svg class="icon" viewBox="0 0 100 100" aria-hidden="true">` +
     `<path class="gear" d="${ex.gear || ''}"/>` +
-    `<path class="body" d="${ex.body}"/><circle class="head" cx="${ex.head[0]}" cy="${ex.head[1]}" r="8"/>` +
+    `<path class="body" d="${ex.body}"/><circle class="head" cx="${ex.head[0]}" cy="${ex.head[1]}" r="7.5"/>` +
     `<g class="plates">${plates}</g></svg>`;
 }

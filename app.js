@@ -1,5 +1,7 @@
 'use strict';
-const KEY = 'workout-log';
+// The app starts empty. Adding ?samples to the address opens a separate copy filled with sample workouts.
+const SAMPLES = new URLSearchParams(location.search).has('samples');
+const KEY = SAMPLES ? 'workout-log' : 'my-workouts';
 const COLORS = 8; // --c0 to --c7 in style.css
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
@@ -15,6 +17,13 @@ const round = n => Math.round(n * 10) / 10;
 const LB = 0.45359237;
 const inUnit = (w, from, to) => w === null || from === to ? w : round(from === 'lb' ? w * LB : w / LB);
 const done = s => s.r > 0;
+const show = (d, options) => esc(d.toLocaleDateString(undefined, options));
+
+// Magazine-style headlines: the last word, or the end of a long single word, is in italics.
+function headline(text) {
+  const cut = text.trim().lastIndexOf(' ') + 1 || (text.length > 5 ? text.length - 3 : 0);
+  return cut ? `${esc(text.slice(0, cut))}<i>${esc(text.slice(cut))}</i>` : esc(text);
+}
 
 // Accepts 12.5 and 12,5. Returns null when empty and NaN when it isn't a usable number.
 function readNumber(text, whole) {
@@ -34,7 +43,7 @@ function load() {
     try { return clean(JSON.parse(raw)); }
     catch (e) { try { localStorage.setItem(KEY + '-damaged', raw); } catch (e2) { /* nothing more to do */ } }
   }
-  return { v: 1, workouts: samples(), custom: [], units: { 'shoulder-press': 'lb' }, lastUnit: 'kg' };
+  return { v: 1, workouts: SAMPLES ? samples() : [], custom: [], units: SAMPLES ? { 'shoulder-press': 'lb' } : {}, lastUnit: 'kg' };
 }
 
 function save(edited) {
@@ -102,48 +111,66 @@ function lastTime(ex, w) {
 }
 
 /* ---------- the graph ---------- */
+// Picks a few round numbers for the left axis.
+function axisTicks(lo, hi, steps, most) {
+  if (lo === hi) return [lo];
+  const step = steps.find(n => (hi - lo) / n <= most) || steps[steps.length - 1], out = [];
+  for (let k = Math.floor(lo / step); k <= Math.ceil(hi / step); k++) out.push(k * step);
+  return out;
+}
+
 function chart(ex, w) {
   const days = history(ex, w), unit = unitOf(ex);
   if (!days.length) return '';
   const long = days.some(d => d.sets.some(o => o.w !== null && fmt(inUnit(o.w, o.u, unit)).length > 4));
-  const STEP = long ? 44 : 34, GAP = 26, H = 98, TOP = 30, BOTTOM = 82;
-  let x = 22;
+  const STEP = long ? 42 : 33, GAP = 18, TOP = 26, LOW = 94, BASE = 106, HEIGHT = 148;
+  let x = 18;
   const dots = [], marks = [], colorOf = new Map();
   days.forEach((d, day) => {
     const from = x;
-    for (const s of d.sets) {
-      const kg = inUnit(s.w, s.u, unit);
-      if (kg !== null && !colorOf.has(kg)) colorOf.set(kg, `var(--c${colorOf.size % COLORS})`);
-      dots.push({ x, day, w: kg, r: s.r, c: kg === null ? 'var(--c0)' : colorOf.get(kg) });
+    d.sets.forEach((s, k) => {
+      const load = inUnit(s.w, s.u, unit);
+      if (load !== null && !colorOf.has(load)) colorOf.set(load, `var(--c${colorOf.size % COLORS})`);
+      dots.push({ x, day, set: k + 1, w: load, r: s.r, c: load === null ? 'var(--c0)' : colorOf.get(load) });
       x += STEP;
-    }
-    marks.push({ x: (from + x - STEP) / 2, text: toDate(d.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), from: from - 20, wide: x - STEP - from + 40, now: d.id === w.id });
+    });
+    marks.push({ x: Math.max((from + x - STEP) / 2, 34), // room for the date beside the axis
+      text: show(toDate(d.date), { day: 'numeric', month: 'short' }), now: d.id === w.id });
     x += GAP;
   });
-  const width = Math.max(x - GAP - STEP + 22, 60);
-  const plot = (key, dated) => {
+  const width = Math.max(x - GAP - STEP + 24, 64);
+  const plot = (key, title) => {
     const pts = dots.filter(d => d[key] !== null), vals = pts.map(d => d[key]);
     const lo = Math.min(...vals), hi = Math.max(...vals);
-    const y = v => hi === lo ? (TOP + BOTTOM) / 2 : BOTTOM - (v - lo) / (hi - lo) * (BOTTOM - TOP);
+    const ticks = key === 'w' ? axisTicks(lo, hi, [0.5, 1, 2.5, 5, 10, 20, 50, 100, 200], 1.5) : axisTicks(lo, hi, [1, 2, 5, 10, 20, 50, 100, 200], 2);
+    const first = ticks[0], last = ticks[ticks.length - 1];
+    const y = v => first === last ? (TOP + LOW) / 2 : LOW - (v - first) / (last - first) * (LOW - TOP);
     let lines = '', circles = '';
     pts.forEach((p, i) => {
       const q = pts[i - 1];
-      if (q && q.day === p.day) lines += `<line x1="${q.x}" y1="${y(q[key])}" x2="${p.x}" y2="${y(p[key])}" style="stroke:${q.c === p.c ? p.c : 'var(--join)'}"/>`;
-      circles += `<circle cx="${p.x}" cy="${y(p[key])}" r="3.5" style="fill:${p.c}"/><text${marks[p.day].now ? ' class="now-text"' : ''} x="${p.x}" y="${y(p[key]) - 10}">${fmt(p[key])}</text>`;
+      if (q && q.day === p.day) lines += `<line class="join" x1="${q.x}" y1="${y(q[key])}" x2="${p.x}" y2="${y(p[key])}" style="stroke:${q.c === p.c ? p.c : 'var(--join)'}"/>`;
+      circles += `<circle cx="${p.x}" cy="${y(p[key])}" r="2.8" style="fill:${p.c}"/><text class="value" x="${p.x}" y="${y(p[key]) - 9}">${fmt(p[key])}</text>`;
     });
-    const dates = dated ? marks.map(m => `<text class="date${m.now ? ' now-text' : ''}" x="${m.x}" y="${H + 17}">${esc(m.text)}</text>`).join('') : '';
-    const band = marks.filter(m => m.now).map(m => `<rect class="now-day" x="${m.from}" y="0" width="${m.wide}" height="${dated ? H + 26 : H}" rx="14"/>`).join('');
+    const below = dots.map(d => `<text x="${d.x}" y="${BASE + 16}">${d.set}</text>`).join('') +
+      marks.map(m => `<text${m.now ? ' class="now"' : ''} x="${m.x}" y="${BASE + 36}">${m.text}</text>`).join('');
     const label = days.map((d, n) => `${marks[n].text}: ${pts.filter(p => p.day === n).map(p => fmt(p[key])).join(', ')}`).join('. ');
-    return `<svg width="${width}" height="${dated ? H + 26 : H}" role="img" aria-label="${esc(label)}">${band}${lines}${circles}${dates}</svg>`;
+    return {
+      axis: `<h4 class="caps">${title}</h4><svg width="36" height="${HEIGHT}" aria-hidden="true">` +
+        ticks.map(t => `<text x="14" y="${y(t) + 4}">${fmt(t)}</text><path class="axis" d="M31 ${y(t)}H35.5"/>`).join('') +
+        `<path class="axis" d="M35.5 14V${BASE}"/><text x="12" y="${BASE + 16}">Set</text></svg>`,
+      body: `<svg width="${width}" height="${HEIGHT}" style="min-width:100%" role="img" aria-label="${title}. ${label}"><path class="axis" d="M0 ${BASE}H2000"/>${lines}${circles}${below}</svg>`
+    };
   };
-  const weights = dots.some(d => d.w !== null) ? `<h4>Weight (${unit})</h4>${plot('w', false)}` : '';
-  return `<div class="chart" tabindex="0" aria-label="Progress graph">${weights}<h4>${exercise(ex).reps || 'Reps'}</h4>${plot('r', true)}</div>`;
+  const parts = [];
+  if (dots.some(d => d.w !== null)) parts.push(plot('w', `Weight (${unit})`));
+  parts.push(plot('r', exercise(ex).reps || 'Reps'));
+  return `<div class="chart"><div class="axes">${parts.map(p => p.axis).join('')}</div><div class="plots" tabindex="0" aria-label="Progress graph">${parts.map(p => p.body).join('')}</div></div>`;
 }
 
 function drawChart(card, ex, w) {
   const box = card.querySelector('.chart-box');
   box.innerHTML = chart(ex, w);
-  const c = box.firstElementChild;
+  const c = box.querySelector('.plots');
   if (c) c.scrollLeft = c.scrollWidth;
 }
 
@@ -162,20 +189,23 @@ function logPage() {
   }
   const first = toDate(monday), strip = [0, 1, 2, 3, 4, 5, 6].map(n => {
     const d = new Date(first.getFullYear(), first.getMonth(), first.getDate() + n), on = counted.some(w => w.date === iso(d));
-    return `<span class="${on ? 'on' : ''}${iso(d) === today ? ' now' : ''}">${esc(d.toLocaleDateString(undefined, { weekday: 'narrow' }))}<i></i></span>`;
+    return `<span class="${on ? 'on' : ''}${iso(d) === today ? ' now' : ''}">${show(d, { weekday: 'narrow' })}<i></i></span>`;
   }).join('');
-  let html = `<div class="top"><h1>Log</h1><button class="link" data-go="#/backup">Backup</button></div>
-    <div class="hero"><div class="counts"><div><b>${week}</b><span>this week</span></div><div><b>${month}</b><span>this month</span></div></div>
-    <div class="week" aria-hidden="true">${strip}</div><button class="main wide" data-do="start">Start workout</button></div>`;
-  if (db.workouts.some(w => w.sample)) html += `<div class="card sample"><span>These are sample workouts</span><button class="link" data-do="clear-samples">Remove</button></div>`;
+  let html = `<div class="top caps"><span>The log ${now.getFullYear()}</span><button class="link" data-go="#/backup">Backup</button></div>
+    <h1>${headline(now.toLocaleDateString(undefined, { month: 'long' }))}</h1>
+    <div class="counts"><span><b class="serif">${week}</b>this week</span><span><b class="serif">${month}</b>this month</span></div>
+    <div class="week" aria-hidden="true">${strip}</div>
+    <button class="main" data-do="start">Start workout</button>`;
+  if (db.workouts.some(w => w.sample)) html += `<div class="sample"><span>These are sample workouts</span><button class="link" data-do="clear-samples">Remove</button></div>`;
   if (!db.workouts.length) html += `<p class="empty">Your workouts will appear here.</p>`;
   for (const [k, list] of groups) {
-    const n = list.filter(logged).length;
-    html += `<h2 class="month"><span>${esc(toDate(k + '-01').toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</span><span>${n} workout${n === 1 ? '' : 's'}</span></h2><div class="card log">`;
+    const n = list.filter(logged).length, m = toDate(k + '-01');
+    if (k !== today.slice(0, 7)) html += `<div class="month"><h2>${headline(m.toLocaleDateString(undefined, m.getFullYear() === now.getFullYear() ? { month: 'long' } : { month: 'long', year: 'numeric' }))}</h2><span class="soft">${n} workout${n === 1 ? '' : 's'}</span></div>`;
+    html += '<div class="log">';
     for (const w of list) {
       const d = toDate(w.date);
       const lines = w.items.map(i => { const c = i.sets.filter(done).length; return `<small>${c ? c + 'x ' : ''}${esc(exercise(i.ex).name)}</small>`; }).join('');
-      html += `<button data-go="#/w/${esc(w.id)}"><span class="day">${esc(d.toLocaleDateString(undefined, { weekday: 'short' }))}<b>${d.getDate()}</b></span><span><strong>${esc(w.name || 'Workout')}</strong>${lines}</span></button>`;
+      html += `<button class="entry" data-go="#/w/${esc(w.id)}"><span class="date"><b class="serif">${d.getDate()}</b><span class="caps soft">${show(d, { weekday: 'short' })}</span></span><span><span class="name serif">${headline(w.name || 'Workout')}</span>${lines}</span></button>`;
     }
     html += '</div>';
   }
@@ -183,28 +213,30 @@ function logPage() {
 }
 
 /* ---------- workout page ---------- */
+const titleButton = w => `<button data-do="rename" aria-label="Workout name: ${esc(w.name || 'none')}. Tap to change.">${w.name.trim() ? headline(w.name.trim()) : '<span class="soft">Name this workout</span>'}</button>`;
+const dayText = w => show(toDate(w.date), { weekday: 'short', day: 'numeric', month: 'short' });
 function workoutPage(w) {
-  app.innerHTML = `<div class="top"><button class="link" data-do="delete-workout">Delete</button><button class="main" data-go="#/">Done</button></div>
-    <div class="meta"><input class="name" data-field="name" aria-label="Workout name" placeholder="Workout name" maxlength="60" value="${esc(w.name)}">
-    <input type="date" data-field="date" aria-label="Date" value="${w.date}"></div>
-    ${w.items.map((i, n) => `<section class="card" data-item="${n}"></section>`).join('')}
-    <button class="main wide" data-go="#/add/${esc(w.id)}">Add exercise</button>`;
+  app.innerHTML = `<div class="top"><span class="day caps"><span class="day-text">${dayText(w)}</span><input type="date" data-field="date" aria-label="Date" value="${w.date}"></span><button class="link" data-go="#/">Done</button></div>
+    <h1 class="title">${titleButton(w)}</h1>
+    ${w.items.map((i, n) => `<section class="item" data-item="${n}"></section>`).join('')}
+    <button class="main" data-go="#/add/${esc(w.id)}">Add exercise</button>
+    <button class="link delete" data-do="delete-workout">Delete workout</button>`;
   w.items.forEach((i, n) => drawItem(w, n));
 }
 
 function drawItem(w, n) {
   const item = w.items[n], ex = exercise(item.ex), unit = unitOf(item.ex), last = lastTime(item.ex, w);
   const card = app.querySelector(`[data-item="${n}"]`), repsName = ex.reps || 'Reps';
-  card.innerHTML = `<div class="ex-head">${iconSvg(ex)}<h3>${esc(ex.name)}</h3><button class="x" data-do="delete-item" aria-label="Remove ${esc(ex.name)}">×</button></div>
-    <div class="row names"><span></span><span style="text-align:center">Weight <button class="unit" data-do="unit" aria-label="Weight in ${unit}. Tap to change.">${unit}</button></span><span style="text-align:center">${repsName}</span><span></span></div>
+  card.innerHTML = `<div class="item-head">${iconSvg(ex)}<h3>${esc(ex.name)}</h3><button class="x" data-do="delete-item" aria-label="Remove ${esc(ex.name)}">×</button></div>
+    <div class="row names caps"><span class="n">Set</span><span><button class="unit caps" data-do="unit" aria-label="Weight in ${unit}. Tap to change.">${unit}</button></span><span>${repsName}</span><span></span></div>
     ${item.sets.map((s, k) => {
-      const p = last[k], hintW = p && p.w !== null ? fmt(inUnit(p.w, p.u, unit)) : '', hintR = p ? fmt(p.r) : '';
-      return `<div class="row" data-set="${k}"><span class="n">${k + 1}</span>
+      const p = last[k], hintW = p && p.w !== null ? fmt(inUnit(p.w, p.u, unit)) : '–', hintR = p ? fmt(p.r) : '–';
+      return `<div class="row" data-set="${k}"><span class="n serif">${k + 1}</span>
         <input data-num="w" inputmode="decimal" autocomplete="off" aria-label="Set ${k + 1} weight" placeholder="${hintW}" value="${s.w === null ? '' : fmt(s.w)}">
         <input data-num="r" inputmode="numeric" autocomplete="off" aria-label="Set ${k + 1} ${repsName.toLowerCase()}" placeholder="${hintR}" value="${s.r === null ? '' : fmt(s.r)}">
         <button class="x" data-do="delete-set" aria-label="Remove set ${k + 1}">×</button></div>`;
     }).join('')}
-    <button class="link" data-do="add-set">+ Add set</button><div class="chart-box"></div>`;
+    <button class="link add" data-do="add-set">+ Add set</button><div class="chart-box"></div>`;
   drawChart(card, item.ex, w);
 }
 
@@ -214,7 +246,7 @@ function bankPage(w) {
   filter = { text: '', part: '' };
   app.innerHTML = `<div class="top"><button class="link" data-go="#/w/${esc(w.id)}">Cancel</button><button class="link" data-do="new-exercise">+ New exercise</button></div>
     <input class="search" type="search" placeholder="Search exercises" aria-label="Search exercises" autocomplete="off">
-    <div class="chips">${['', ...PARTS].map(p => `<button data-part="${p}" aria-pressed="${!p}">${p || 'All'}</button>`).join('')}</div>
+    <div class="parts">${['', ...PARTS].map(p => `<button class="caps" data-part="${p}" aria-pressed="${!p}">${p || 'All'}</button>`).join('')}</div>
     <div id="new"></div><div id="bank"></div>`;
   drawBank();
 }
@@ -223,13 +255,13 @@ function drawBank() {
   const all = [...BANK, ...db.custom].filter(e => (!filter.part || e.part === filter.part) && words.every(t => e.name.toLowerCase().includes(t)));
   document.getElementById('bank').innerHTML = PARTS.map(p => {
     const list = all.filter(e => e.part === p).sort((a, b) => a.name.localeCompare(b.name));
-    return list.length ? `<h2>${p}</h2><div class="card bank">${list.map(e => `<button data-pick="${esc(e.id)}">${iconSvg(e)}<span>${esc(e.name)}</span></button>`).join('')}</div>` : '';
+    return list.length ? `<h2>${p}</h2><div class="bank">${list.map(e => `<button data-pick="${esc(e.id)}">${iconSvg(e)}<span class="serif">${esc(e.name)}</span></button>`).join('')}</div>` : '';
   }).join('') || `<p class="empty">Not in the bank yet.<br><button class="link" data-do="new-exercise">+ New exercise</button></p>`;
 }
 function newExerciseForm() {
-  document.getElementById('new').innerHTML = `<form class="card" style="margin-top:14px"><label>Name<input name="name" maxlength="60" required autocomplete="off" value="${esc(filter.text)}"></label>
+  document.getElementById('new').innerHTML = `<form><label>Name<input name="name" maxlength="60" required autocomplete="off" value="${esc(filter.text)}"></label>
     <label>Body part<select name="part">${PARTS.map(p => `<option${p === filter.part ? ' selected' : ''}>${p}</option>`).join('')}</select></label>
-    <button class="main wide">Add</button></form>`;
+    <button class="main">Add</button></form>`;
   document.querySelector('#new input').focus();
 }
 function pick(w, id) {
@@ -246,9 +278,9 @@ function pick(w, id) {
 
 /* ---------- backup page ---------- */
 function backupPage() {
-  app.innerHTML = `<div class="top"><button class="link" data-go="#/">‹ Log</button></div><h1 style="margin-bottom:16px">Backup</h1>
-    <div class="card"><p>Your workouts are only on this device. Save a copy now and then.</p><button class="main wide" data-do="backup">Save a copy</button></div>
-    <div class="card"><p>Open a saved copy. It replaces what is here now.</p><button class="link" data-do="restore">Choose file</button><input type="file" id="file" accept=".json,application/json" hidden></div>`;
+  app.innerHTML = `<div class="top"><button class="link" data-go="#/">Back to log</button></div><h1>Back<i>up</i></h1>
+    <div class="note"><p>Your workouts are only on this device. Save a copy now and then.</p><button class="main" data-do="backup">Save a copy</button></div>
+    <div class="note"><p>Open a saved copy. It replaces what is here now.</p><button class="link" data-do="restore">Choose file</button><input type="file" id="file" accept=".json,application/json" hidden></div>`;
 }
 async function backup() {
   const file = new File([JSON.stringify(db, null, 1)], `workouts-${iso(new Date())}.json`, { type: 'application/json' });
@@ -325,6 +357,11 @@ app.addEventListener('click', e => {
       const x = { id: uid(), date: iso(new Date()), name: '', created: Date.now(), sample: false, items: [] };
       db.workouts.push(x); save(); return go(`#/w/${x.id}`);
     }
+    case 'rename': {
+      const h = b.parentElement;
+      h.innerHTML = `<input data-field="name" aria-label="Workout name" maxlength="60" autocomplete="off" enterkeyhint="done" value="${esc(w.name)}">`;
+      return h.firstElementChild.focus();
+    }
     case 'clear-samples': undoable('Samples removed', () => { db.workouts = db.workouts.filter(x => !x.sample); }); return render();
     case 'delete-workout': undoable('Workout deleted', () => { db.workouts = db.workouts.filter(x => x !== w); }); return go('#/');
     case 'delete-item': undoable('Exercise removed', () => { w.items.splice(n, 1); }); return workoutPage(w);
@@ -363,18 +400,31 @@ app.addEventListener('change', e => {
   const t = e.target, w = current();
   if (t.id === 'file' && t.files[0]) return restore(t.files[0]);
   if (t.dataset.field === 'date') {
-    if (t.value) { w.date = t.value; save(w); w.items.forEach((i, n) => drawItem(w, n)); } else t.value = w.date;
+    if (t.value) { w.date = t.value; save(w); app.querySelector('.day-text').innerHTML = dayText(w); w.items.forEach((i, n) => drawItem(w, n)); } else t.value = w.date;
   }
   if (t.dataset.num) {
     const card = t.closest('[data-item]'), row = t.closest('[data-set]'), item = w.items[card.dataset.item], s = item.sets[row.dataset.set];
     if (Number.isNaN(readNumber(t.value, t.dataset.num === 'r'))) t.setAttribute('aria-invalid', 'true');
     // Reps typed but weight left alone: use the dim weight from last time.
     const wBox = row.querySelector('[data-num="w"]');
-    if (t.dataset.num === 'r' && done(s) && !wBox.value && wBox.placeholder) {
-      s.w = readNumber(wBox.placeholder); wBox.value = wBox.placeholder; save();
+    const lastWeight = readNumber(wBox.placeholder);
+    if (t.dataset.num === 'r' && done(s) && !wBox.value && lastWeight >= 0 && lastWeight !== null) {
+      s.w = lastWeight; wBox.value = wBox.placeholder; save();
     }
     drawChart(card, item.ex, w);
   }
+});
+
+app.addEventListener('focusout', e => {
+  const w = current();
+  if (e.target.dataset.field === 'name' && w && e.target.isConnected) {
+    const h = e.target.parentElement;
+    setTimeout(() => { if (h.isConnected) h.innerHTML = titleButton(w); });
+  }
+});
+app.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.field === 'name') e.target.blur(); });
+app.addEventListener('click', e => {
+  if (e.target.type === 'date' && e.target.showPicker) try { e.target.showPicker(); } catch (err) { /* the phone opens its own */ }
 });
 
 app.addEventListener('submit', e => {
