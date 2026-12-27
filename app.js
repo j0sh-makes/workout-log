@@ -242,6 +242,9 @@ function drawChart(card, ex, w) {
 }
 
 /* ---------- log page ---------- */
+const PLUS = '<svg class="plus" width="17" height="17" aria-hidden="true"><circle cx="8.5" cy="8.5" r="7.7"/><path d="M8.5 5.2V11.8M5.2 8.5H11.8"/></svg>';
+const CALENDAR = '<svg width="20" height="19" viewBox="0 0 19 18" aria-hidden="true"><path d="M1 5.5H18M5.5 1V5.5M13.5 1V5.5"/>' + [[3.5, 10], [7.5, 10], [11.5, 10], [15.5, 10], [3.5, 14.5], [7.5, 14.5], [11.5, 14.5]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.1"/>`).join('') + '</svg>';
+const monthName = m => headline(m.toLocaleDateString(undefined, m.getFullYear() === new Date().getFullYear() ? { month: 'long' } : { month: 'long', year: 'numeric' }));
 const TRASH = '<svg width="17" height="19" aria-hidden="true"><path d="M1 4H16M5.8 4V1.8Q5.8 1 6.6 1H10.4Q11.2 1 11.2 1.8V4M2.8 4L3.6 16.6Q3.7 18 5 18H12Q13.3 18 13.4 16.6L14.2 4M6.7 7.5L7 14.5M10.3 7.5L10 14.5"/></svg>';
 function logPage() {
   const now = new Date(), today = iso(now);
@@ -260,15 +263,15 @@ function logPage() {
     return `<span class="${on ? 'on' : ''}${iso(d) === today ? ' now' : ''}">${show(d, { weekday: 'narrow' })}<i></i></span>`;
   }).join('');
   let html = `<div class="top caps"><span>The log ${now.getFullYear()}</span><button class="link" data-go="#/backup">Backup</button></div>
-    <h1>${headline(now.toLocaleDateString(undefined, { month: 'long' }))}</h1>
+    <div class="month-line"><h1>${headline(now.toLocaleDateString(undefined, { month: 'long' }))}</h1><button class="open-calendar" data-go="#/calendar" aria-label="Calendar">${CALENDAR}</button></div>
     <div class="counts"><span><b class="serif">${week}</b>this week</span><span><b class="serif">${month}</b>this month</span></div>
     <div class="week" aria-hidden="true">${strip}</div>
-    ${running() ? `<button class="main" data-go="#/w/${esc(running().id)}">Continue workout</button>` : `<button class="main" data-do="start">Start workout</button>`}`;
+    ${running() ? `<button class="main" data-go="#/w/${esc(running().id)}">Continue workout</button>` : `<button class="main" data-do="start">${PLUS}Add workout</button>`}`;
   if (db.workouts.some(w => w.sample)) html += `<div class="sample"><span>These are example workouts</span><button class="link" data-do="clear-samples">Remove</button></div>`;
   if (!db.workouts.length) html += `<p class="empty">Your workouts will appear here.</p>`;
   for (const [k, list] of groups) {
     const n = list.filter(logged).length, m = toDate(k + '-01');
-    if (k !== today.slice(0, 7)) html += `<div class="month"><h2>${headline(m.toLocaleDateString(undefined, m.getFullYear() === now.getFullYear() ? { month: 'long' } : { month: 'long', year: 'numeric' }))}</h2><span class="soft">${n} workout${n === 1 ? '' : 's'}</span></div>`;
+    if (k !== today.slice(0, 7)) html += `<div class="month"><h2>${monthName(m)}</h2><span class="soft">${n} workout${n === 1 ? '' : 's'}</span></div>`;
     html += '<div class="log">';
     for (const w of list) {
       const d = toDate(w.date);
@@ -278,6 +281,25 @@ function logPage() {
     html += '</div>';
   }
   app.innerHTML = html + '<dialog class="menu"></dialog>';
+}
+
+/* ---------- calendar ---------- */
+// This month and every month with a workout, newest first. Weeks start on Monday, like the week on the log.
+function calendarPage() {
+  const today = iso(new Date()), days = new Map();
+  for (const w of db.workouts.filter(logged).sort(inOrder)) days.set(w.date, [...(days.get(w.date) || []), w]);
+  const months = [...new Set([today, ...days.keys()].map(d => d.slice(0, 7)))].sort().reverse();
+  const letters = [1, 2, 3, 4, 5, 6, 7].map(n => `<span>${show(new Date(2024, 0, n), { weekday: 'narrow' })}</span>`).join(''); // January 1, 2024 was a Monday
+  app.innerHTML = `<div class="pinned"><div class="top caps"><button class="link" data-go="#/">Log</button><span class="soft">Calendar</span></div><div class="calendar letters" aria-hidden="true">${letters}</div></div>` + months.map(k => {
+    const first = toDate(k + '-01'), count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    let cells = '';
+    for (let n = 1; n <= count; n++) {
+      const date = `${k}-${pad(n)}`, list = days.get(date) || [], number = `<i>${n}</i>`;
+      const names = list.map((w, at) => `<button data-go="#/w/${esc(w.id)}" aria-label="${show(toDate(date), { month: 'long', day: 'numeric' })}: ${esc(w.name || 'Workout')}">${at ? '' : number}<small>${esc(w.name || 'Workout')}</small></button>`).join('');
+      cells += `<div class="day${list.length ? ' on' : ''}${date === today ? ' now' : ''}${date > today ? ' later' : ''}"${n === 1 ? ` style="grid-column-start:${(first.getDay() + 6) % 7 + 1}"` : ''}>${names || number}</div>`;
+    }
+    return `<h2 class="calendar-month">${monthName(first)}</h2><div class="calendar">${cells}</div>`;
+  }).join('');
 }
 
 // Swiping a workout left shows the trash can. Swiping never deletes anything by itself.
@@ -368,7 +390,7 @@ function workoutPage(w) {
     <h1 class="title">${titleButton(w)}</h1>
     <div class="times">${row('start', 'Start')}${row('end', 'End')}</div>
     ${w.items.map((i, n) => `<section class="item" data-item="${n}"></section>`).join('')}
-    <button class="main" data-go="#/add/${esc(w.id)}">Add exercise</button>
+    <button class="main" data-go="#/add/${esc(w.id)}">${PLUS}Add exercise</button>
     <button class="link delete" data-do="delete-workout">Delete workout</button>
     <dialog class="menu"></dialog>`;
   drawTimes(w);
@@ -388,7 +410,7 @@ function drawItem(w, n) {
         <span class="memo" data-text="${esc(s.n || hintN)}"><textarea data-note rows="1" maxlength="${NOTE_LENGTH}" autocomplete="off" enterkeyhint="done" aria-label="Set ${k + 1} notes" placeholder="${esc(hintN)}">${esc(s.n)}</textarea></span>
         <button class="x" data-do="delete-set" aria-label="Remove set ${k + 1}">×</button></div>`;
     }).join('')}
-    <button class="link add" data-do="add-set">+ Add set</button><div class="chart-box"></div>`;
+    <button class="link add" data-do="add-set">${PLUS}Add set</button><div class="chart-box"></div>`;
   drawChart(card, item.ex, w);
 }
 
@@ -553,7 +575,7 @@ app.addEventListener('keydown', e => {
 let filter = { text: '', part: '' };
 function bankPage(w) {
   filter = { text: '', part: '' };
-  app.innerHTML = `<div class="top pinned"><button class="link" data-go="#/w/${esc(w.id)}">Cancel</button><button class="link" data-do="new-exercise">+ New exercise</button></div>
+  app.innerHTML = `<div class="top pinned"><button class="link" data-go="#/w/${esc(w.id)}">Cancel</button><button class="link" data-do="new-exercise">${PLUS}New exercise</button></div>
     <input class="search" type="search" placeholder="Search exercises" aria-label="Search exercises" autocomplete="off">
     <div class="parts">${['', ...PARTS].map(p => `<button class="caps" data-part="${p}" aria-pressed="${!p}">${p || 'All'}</button>`).join('')}</div>
     <div id="new"></div><div id="bank"></div>`;
@@ -565,12 +587,12 @@ function drawBank() {
   document.getElementById('bank').innerHTML = PARTS.map(p => {
     const list = all.filter(e => e.part === p).sort((a, b) => a.name.localeCompare(b.name));
     return list.length ? `<h2>${p}</h2><div class="bank">${list.map(e => `<button data-pick="${esc(e.id)}">${iconSvg(e)}<span class="serif">${esc(e.name)}</span></button>`).join('')}</div>` : '';
-  }).join('') || `<p class="empty">Not in the bank yet.<br><button class="link" data-do="new-exercise">+ New exercise</button></p>`;
+  }).join('') || `<p class="empty">Not in the bank yet.<br><button class="link" data-do="new-exercise">${PLUS}New exercise</button></p>`;
 }
 function newExerciseForm() {
   document.getElementById('new').innerHTML = `<form><label>Name<input name="name" maxlength="60" required autocomplete="off" value="${esc(filter.text)}"></label>
     <label>Body part<select name="part">${PARTS.map(p => `<option${p === filter.part ? ' selected' : ''}>${p}</option>`).join('')}</select></label>
-    <button class="main">Add</button></form>`;
+    <button class="main">${PLUS}Add</button></form>`;
   document.querySelector('#new input').focus();
 }
 function pick(w, id) {
@@ -642,6 +664,7 @@ function render() {
   if (page === 'w' && w) workoutPage(w);
   else if (page === 'add' && w) bankPage(w);
   else if (page === 'order' && w) orderPage(w);
+  else if (page === 'calendar') calendarPage();
   else if (page === 'backup') backupPage();
   else logPage();
   scrollTo(0, place); // redrawing the same page, such as after Undo, keeps your place

@@ -28,8 +28,17 @@ button { cursor: pointer; border: 0; background: none; padding: 0; min-height: 4
 .top { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
 h1 { font-size: clamp(52px, 19vw, 84px); margin: 20px 0 26px -3px; overflow-wrap: anywhere; }
 .main { background: var(--button); color: var(--on-button); width: 100%; min-height: 54px; }
+.plus { flex: none; fill: none; stroke: currentColor; stroke-width: 1.1; stroke-linecap: round; margin-right: 9px; }
+button:has(> .plus) { display: inline-flex; align-items: center; }
+.main:has(> .plus) { justify-content: center; }
 
 /* log */
+.month-line { display: flex; justify-content: space-between; align-items: baseline; }
+.month-line h1 { min-width: 0; }
+.open-calendar { flex: none; width: 44px; height: 44px; margin-right: -12px; display: flex; align-items: center; justify-content: center; }
+.open-calendar svg { transform: translateY(-5px); }
+.open-calendar path { fill: none; stroke: var(--ink); stroke-width: 1.2; stroke-linecap: round; }
+.open-calendar circle { fill: var(--ink); }
 .counts { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px solid var(--ink); padding: 12px 0 18px; color: var(--soft); }
 .counts b { font-size: 38px; color: var(--ink); margin-right: 8px; }
 .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; text-align: center; font-size: 12px; color: var(--soft); margin-bottom: 24px; }
@@ -59,6 +68,20 @@ h1 { font-size: clamp(52px, 19vw, 84px); margin: 20px 0 26px -3px; overflow-wrap
 .entry .name { font-size: 28px; min-width: 0; overflow-wrap: anywhere; }
 .entry .time { font-size: 13px; white-space: nowrap; }
 .entry small { display: block; font-size: 13px; line-height: 1.6; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* calendar */
+.calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 0 -14px; text-align: center; }
+.letters { font-size: 12px; color: var(--soft); }
+h2.calendar-month { font-size: 36px; margin: 26px 0 14px; }
+.day { min-height: 62px; padding: 6px 0 8px; border-top: 1px solid var(--line); font-size: 13px; color: var(--soft); }
+.day i { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin: 0 auto 3px; border-radius: 50%; font-style: normal; }
+.day.on i { background: var(--accent); color: var(--page); }
+.day.now i { box-shadow: 0 0 0 2px var(--page), 0 0 0 3px var(--ink); }
+.day.later { color: var(--axis); }
+.day button { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; width: 100%; }
+.day button + button { min-height: 32px; margin-top: 4px; }
+.day small { width: 100%; padding-bottom: 2px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: 10.5px; line-height: 1.2; color: var(--ink); letter-spacing: -.03em; overflow-wrap: break-word; }
+@media (max-width: 359px) { .day small { font-size: 10px; } }
 
 /* workout */
 /* the top row stays on screen */
