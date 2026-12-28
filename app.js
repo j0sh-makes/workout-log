@@ -714,8 +714,8 @@ function drawBank() {
   }).join('') || `<p class="empty">Not in the bank yet.<br><button class="link" data-do="new-exercise">${PLUS}New exercise</button></p>`;
 }
 function newExerciseForm() {
-  document.getElementById('new').innerHTML = `<form><label>Exercise name<input name="exercise" maxlength="60" required autocomplete="off" value="${esc(filter.text)}"></label>
-    <label>Body part<select name="part">${partsFor(filter.superset).map(p => `<option${p === filter.part ? ' selected' : ''}>${p}</option>`).join('')}</select></label>
+  document.getElementById('new').innerHTML = `<form><label>Exercise<input name="exercise" maxlength="60" required autocomplete="off" value="${esc(filter.text)}"></label>
+    <label>Body part<span class="choose"><select name="part">${partsFor(filter.superset).map(p => `<option${p === filter.part ? ' selected' : ''}>${p}</option>`).join('')}</select><svg width="12" height="18" viewBox="0 0 12 18" aria-hidden="true"><path d="M1.5 6.5L6 2L10.5 6.5M1.5 11.5L6 16L10.5 11.5"/></svg></span></label>
     <button class="main">${PLUS}Add</button></form>`;
   document.querySelector('#new input').focus();
 }
