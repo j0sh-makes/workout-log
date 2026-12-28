@@ -268,6 +268,8 @@ const CALENDAR = '<svg width="20" height="19" viewBox="0 0 19 18" aria-hidden="t
 const CHECK = '<button class="check" data-go="#/" aria-label="Back to log"><span><svg width="13" height="11" aria-hidden="true"><path d="M1 6L4.7 9.7L12 1.3"/></svg></span></button>';
 const monthName = m => headline(m.toLocaleDateString(undefined, m.getFullYear() === new Date().getFullYear() ? { month: 'long' } : { month: 'long', year: 'numeric' }));
 const TRASH = '<svg width="17" height="19" aria-hidden="true"><path d="M1 4H16M5.8 4V1.8Q5.8 1 6.6 1H10.4Q11.2 1 11.2 1.8V4M2.8 4L3.6 16.6Q3.7 18 5 18H12Q13.3 18 13.4 16.6L14.2 4M6.7 7.5L7 14.5M10.3 7.5L10 14.5"/></svg>';
+// The same trash can, smaller, for the top row, the menus and the exercise order.
+const BIN = TRASH.replace('width="17" height="19"', 'class="bin" width="14" height="16" viewBox="0 0 17 19"');
 function logPage() {
   const now = new Date(), today = iso(now);
   const monday = iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7));
@@ -422,7 +424,7 @@ function drawClock(w) {
   app.querySelector('.clock').textContent = w.running || minutes(w) ? `${minutes(w)} min` : '';
 }
 // The top row stays on screen, so the log is always one tap away.
-const topRow = w => `${CHECK}<span class="clock caps soft"></span>${w.running ? '<button class="link finish" data-do="finish"><span>Finish</span></button>' : '<span class="check"></span>'}`;
+const topRow = w => `${CHECK}<span class="clock caps soft"></span><span class="tools"><button class="discard" data-do="delete-workout" aria-label="Delete workout">${BIN}</button>${w.running ? '<button class="link finish" data-do="finish"><span>Finish</span></button>' : ''}</span>`;
 function workoutPage(w) {
   const picker = which => `<span class="time"></span><input type="datetime-local" data-time="${which}" aria-label="${which === 'start' ? 'Start' : 'End'} date and time">`;
   app.innerHTML = `<div class="top pinned">${topRow(w)}</div>
@@ -430,7 +432,6 @@ function workoutPage(w) {
     <div class="times"><label class="when first"><span class="day-name"></span>${picker('start')}</label><span class="to">–</span><label class="when to">${picker('end')}</label></div>
     ${w.items.map((i, n) => i.joined ? '' : `<section class="item" data-item="${n}"></section>`).join('')}
     <button class="main" data-go="#/add/${esc(w.id)}">${PLUS}Add exercise</button>
-    <button class="link delete" data-do="delete-workout">Delete workout</button>
     <dialog class="menu"></dialog>`;
   drawTimes(w);
   w.items.forEach((i, n) => drawItem(w, n));
@@ -534,7 +535,7 @@ function openMenu(w, n) {
     ${each('edit-item', 'Edit', PEN)}
     ${pair ? `<button data-do="unlink">Unlink superset${UNLINK}</button>` : ''}
     ${w.items.length > (pair ? 2 : 1) ? `<button data-go="#/order/${esc(w.id)}">Move${GRIP}</button>` : ''}
-    ${each('delete-item', 'Delete', MINUS, ' class="bad"')}`;
+    ${each('delete-item', 'Delete', BIN, ' class="bad"')}`;
   menu.showModal();
 }
 
@@ -578,7 +579,6 @@ if (window.visualViewport) for (const type of ['resize', 'scroll']) visualViewpo
 const PEN = '<svg width="13" height="13" aria-hidden="true"><path fill="none" d="M1.5 11.5l.6-2.6L9.4 1.6l2 2-7.3 7.3z"/></svg>';
 const UNLINK = '<svg width="15" height="9" aria-hidden="true"><path fill="none" d="M5.5 1H4.5a3.5 3.5 0 0 0 0 7h1M9.5 1h1a3.5 3.5 0 0 1 0 7h-1"/></svg>';
 const GRIP = '<svg width="11" height="7" aria-hidden="true"><path d="M0 .5H11M0 3.5H11M0 6.5H11"/></svg>';
-const MINUS = '<svg class="minus" width="15" height="15" aria-hidden="true"><circle cx="7.5" cy="7.5" r="6.9"/><path d="M4.5 7.5H10.5"/></svg>';
 // A superset moves as one row. Works on a list of positions, so the workout itself only changes when Done is tapped.
 let order = null;
 function orderPage(w) {
@@ -591,7 +591,7 @@ function orderPage(w) {
 function drawOrder() {
   app.querySelector('.order').innerHTML = order.keys.map(k => {
     const name = esc(order.names[k]), pair = isPair(order, k);
-    return `<li data-key="${k}"><button data-do="order-remove" aria-label="Remove ${name}">${MINUS}</button><span class="serif">${pair ? `<span class="joined">${[k, k + 1].map(i => `<span>${esc(exercise(order.items[i].ex).name)}</span>`).join('')}</span>` : name}</span><button class="grip" aria-label="Move ${name}. Drag, or use the up and down arrow keys.">${GRIP}</button></li>`;
+    return `<li data-key="${k}"><button data-do="order-remove" aria-label="Remove ${name}">${BIN}</button><span class="serif">${pair ? `<span class="joined">${[k, k + 1].map(i => `<span>${esc(exercise(order.items[i].ex).name)}</span>`).join('')}</span>` : name}</span><button class="grip" aria-label="Move ${name}. Drag, or use the up and down arrow keys.">${GRIP}</button></li>`;
   }).join('');
 }
 function removeFromOrder(key) {
@@ -985,6 +985,10 @@ app.addEventListener('submit', e => {
   if (!ex) { ex = { id: 'my-' + uid(), name, part }; db.custom.push(ex); save(); }
   pick(current(), ex.id);
 });
+
+// The outline that marks the chosen button is for keyboards. After a tap it stays hidden, until the Tab key is used.
+addEventListener('pointerdown', () => document.documentElement.classList.add('touch'), true);
+addEventListener('keydown', e => { if (e.key === 'Tab') document.documentElement.classList.remove('touch'); }, true);
 
 // iPhones can ignore the no-zoom setting in index.html, so pinching is also stopped here.
 document.addEventListener('gesturestart', e => e.preventDefault());
