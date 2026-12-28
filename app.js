@@ -160,7 +160,6 @@ function lastTime(ex, w) {
 const minutes = w => w.start === null || !(w.running || w.end) ? 0 : Math.max(0, Math.round(((w.running ? Date.now() : w.end) - w.start) / 60000));
 const running = () => db.workouts.find(w => w.running);
 const stamp = t => { const d = new Date(t); return `${iso(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-const moment = t => show(new Date(t), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 function finish(w, at) {
   w.running = false;
@@ -393,16 +392,30 @@ function askDelete(w) {
 
 /* ---------- workout page ---------- */
 const titleButton = w => `<button data-do="rename" aria-label="Workout name: ${esc(w.name || 'none')}. Tap to change.">${w.name.trim() ? headline(w.name.trim()) : '<span class="soft">Name this workout</span>'}</button>`;
-function timeRow(w, which) {
-  const t = w[which], text = which === 'end' && w.running ? 'Now' : t ? moment(t) : which === 'start' ? show(toDate(w.date), { weekday: 'short', day: 'numeric', month: 'short' }) : 'Add';
-  return { text, value: stamp(t || (which === 'start' ? toDate(w.date).getTime() + 12 * HOUR : w.running ? Date.now() : (w.start || toDate(w.date).getTime() + 12 * HOUR) + HOUR)) };
+const timeOfDay = t => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+// What the times line says, and the value its hidden picker opens with.
+function timeText(w, which) {
+  const t = w[which];
+  if (which === 'start') return t ? timeOfDay(t) : 'Add start';
+  if (w.running) return 'now';
+  if (!t) return 'Add end';
+  // An end after midnight also names its day.
+  return (w.start && iso(new Date(t)) !== iso(new Date(w.start)) ? show(new Date(t), { weekday: 'short' }) + ' ' : '') + timeOfDay(t);
+}
+function timeValue(w, which) {
+  const noon = toDate(w.date).getTime() + 12 * HOUR;
+  return stamp(w[which] || (which === 'start' ? noon : w.running ? Date.now() : (w.start || noon) + HOUR));
 }
 function drawTimes(w) {
+  const day = toDate(w.date), sameYear = day.getFullYear() === new Date().getFullYear();
+  app.querySelector('.times .day-name').textContent = show(day, { weekday: 'short', day: 'numeric', month: 'short', ...(!sameYear && { year: 'numeric' }) });
   for (const which of ['start', 'end']) {
-    const input = app.querySelector(`[data-time="${which}"]`), row = timeRow(w, which);
-    input.previousElementSibling.innerHTML = row.text;
-    if (input !== document.activeElement) input.value = row.value;
+    const input = app.querySelector(`[data-time="${which}"]`);
+    input.previousElementSibling.textContent = timeText(w, which);
+    if (input !== document.activeElement) input.value = timeValue(w, which);
   }
+  // Without a start there is no end to show yet.
+  app.querySelectorAll('.times .to').forEach(el => { el.hidden = !w.start && !w.end; });
   drawClock(w);
 }
 function drawClock(w) {
@@ -411,10 +424,10 @@ function drawClock(w) {
 // The top row stays on screen, so the log is always one tap away.
 const topRow = w => `${CHECK}<span class="clock caps soft"></span>${w.running ? '<button class="link finish" data-do="finish"><span>Finish</span></button>' : '<span class="check"></span>'}`;
 function workoutPage(w) {
-  const row = (which, name) => `<label class="when"><span>${name}</span><span class="soft"></span><input type="datetime-local" data-time="${which}" aria-label="${name} date and time"></label>`;
+  const picker = which => `<span class="time"></span><input type="datetime-local" data-time="${which}" aria-label="${which === 'start' ? 'Start' : 'End'} date and time">`;
   app.innerHTML = `<div class="top pinned">${topRow(w)}</div>
     <h1 class="title">${titleButton(w)}</h1>
-    <div class="times">${row('start', 'Start')}${row('end', 'End')}</div>
+    <div class="times"><label class="when first"><span class="day-name"></span>${picker('start')}</label><span class="to">–</span><label class="when to">${picker('end')}</label></div>
     ${w.items.map((i, n) => i.joined ? '' : `<section class="item" data-item="${n}"></section>`).join('')}
     <button class="main" data-go="#/add/${esc(w.id)}">${PLUS}Add exercise</button>
     <button class="link delete" data-do="delete-workout">Delete workout</button>
@@ -701,7 +714,7 @@ function drawBank() {
   }).join('') || `<p class="empty">Not in the bank yet.<br><button class="link" data-do="new-exercise">${PLUS}New exercise</button></p>`;
 }
 function newExerciseForm() {
-  document.getElementById('new').innerHTML = `<form><label>Name<input name="name" maxlength="60" required autocomplete="off" value="${esc(filter.text)}"></label>
+  document.getElementById('new').innerHTML = `<form><label>Exercise name<input name="exercise" maxlength="60" required autocomplete="off" value="${esc(filter.text)}"></label>
     <label>Body part<select name="part">${partsFor(filter.superset).map(p => `<option${p === filter.part ? ' selected' : ''}>${p}</option>`).join('')}</select></label>
     <button class="main">${PLUS}Add</button></form>`;
   document.querySelector('#new input').focus();
@@ -966,7 +979,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) tick
 app.addEventListener('submit', e => {
   e.preventDefault();
   if (e.target.matches('.edit')) return renameExercise(current(), Number(e.target.closest('.menu').dataset.item), e.target);
-  const name = e.target.name.value.trim(), part = e.target.part.value;
+  const name = e.target.exercise.value.trim(), part = e.target.part.value;
   if (!name) return;
   let ex = named(name);
   if (!ex) { ex = { id: 'my-' + uid(), name, part }; db.custom.push(ex); save(); }
