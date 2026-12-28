@@ -986,8 +986,8 @@ app.addEventListener('submit', e => {
   pick(current(), ex.id);
 });
 
-// Stops iPhones zooming in when a small text box is tapped. Pinching to zoom still works there.
-if (/iPhone|iPad|iPod/.test(navigator.userAgent)) document.querySelector('meta[name=viewport]').content += ', maximum-scale=1';
+// iPhones can ignore the no-zoom setting in index.html, so pinching is also stopped here.
+document.addEventListener('gesturestart', e => e.preventDefault());
 
 addEventListener('hashchange', render);
 save();
