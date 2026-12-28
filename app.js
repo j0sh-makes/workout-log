@@ -97,8 +97,11 @@ function clean(d) {
     out.workouts.push({
       id: String(w.id), date: w.date, name: String(w.name || ''), created: num(w.created) || 0, sample: !!w.sample,
       start: num(w.start), end: num(w.end), last: num(w.last), running: !!w.running && num(w.start) !== null,
-      items: w.items.filter(i => known.has(i.ex) && Array.isArray(i.sets)).map(i => ({ ex: i.ex, sets: i.sets.map(s => ({ w: num(s.w), r: num(s.r), u: unit(s.u), n: typeof s.n === 'string' ? s.n.slice(0, NOTE_LENGTH) : '' })) }))
+      items: w.items.filter(i => known.has(i.ex) && Array.isArray(i.sets)).map(i => ({ ex: i.ex, ...(i.joined === true && { joined: true }),
+        sets: i.sets.map(s => ({ w: num(s.w), r: num(s.r), u: unit(s.u), n: typeof s.n === 'string' ? s.n.slice(0, NOTE_LENGTH) : '', ...(s.d === true && { d: true }) })) }))
     });
+    // A superset is exactly two exercises: the second one is marked as joined to the one before it.
+    out.workouts[out.workouts.length - 1].items.forEach((i, n, all) => { if (i.joined && (!n || all[n - 1].joined)) delete i.joined; });
   }
   for (const [k, u] of Object.entries(d.units || {})) if (known.has(k)) out.units[k] = unit(u);
   for (const e of BANK) if (d.names && typeof d.names[e.id] === 'string' && d.names[e.id]) out.names[e.id] = d.names[e.id];
@@ -126,6 +129,19 @@ const workout = id => db.workouts.find(w => w.id === id);
 const inOrder = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.start || a.created) - (b.start || b.created);
 const unitOf = ex => db.units[ex] || db.lastUnit;
 const logged = w => w.items.some(i => i.sets.some(done));
+
+// Drop sets (d) belong to the set above them. Gives the positions of each set together with its drops.
+function groups(sets) {
+  const list = [];
+  sets.forEach((s, k) => { if (s.d && list.length) list[list.length - 1].push(k); else list.push([k]); });
+  return list;
+}
+const emptySet = ex => ({ w: null, r: null, u: unitOf(ex), n: '' });
+const isEmpty = s => s.w === null && s.r === null && !s.n;
+// The first exercise of a superset, or the exercise itself.
+const leader = (w, n) => w.items[n].joined ? n - 1 : n;
+const isPair = (w, n) => !!(w.items[n + 1] && w.items[n + 1].joined);
+const pairName = (w, n) => exercise(w.items[n].ex).name + (isPair(w, n) ? ` + ${exercise(w.items[n + 1].ex).name}` : '');
 
 // Every workout with this exercise, oldest first, up to and including workout w.
 function history(ex, w) {
@@ -164,7 +180,7 @@ function startWorkout() {
 function emptyItem(id, w) {
   const u = unitOf(id);
   db.units[id] = u;
-  return { ex: id, sets: Array.from({ length: lastTime(id, w).length || 3 }, () => ({ w: null, r: null, u, n: '' })) };
+  return { ex: id, sets: Array.from({ length: groups(lastTime(id, w)).length || 3 }, () => ({ w: null, r: null, u, n: '' })) };
 }
 
 // Checks a new start or end. Returns the times to use, or a message saying what's wrong.
@@ -194,15 +210,17 @@ function chart(ex, w) {
   let x = 18;
   days.forEach((d, day) => {
     const from = x;
+    let count = 0;
     d.sets.forEach((s, k) => {
+      if (k) x += s.d ? STEP - 5 : STEP;
+      if (!s.d) count++;
       const load = inUnit(s.w, s.u, unit);
       if (load !== null && !colorOf.has(load)) colorOf.set(load, `var(--c${colorOf.size % COLORS})`);
-      sets.push({ x, day, k: k + 1, w: load, r: s.r, c: load === null ? 'var(--c0)' : colorOf.get(load) });
-      x += STEP;
+      sets.push({ x, day, k: s.d ? 'drop' : count, d: s.d, w: load, r: s.r, c: load === null ? 'var(--c0)' : colorOf.get(load) });
     });
-    marks.push({ x: Math.max((from + x - STEP) / 2, 34), // room for the date beside the axis
+    marks.push({ x: Math.max((from + x) / 2, 34), // room for the date beside the axis
       text: show(toDate(d.date), { day: 'numeric', month: 'short' }), now: d.id === w.id });
-    x += GAP;
+    x += STEP + GAP;
   });
   const width = Math.max(x - GAP - STEP + 24, 64);
 
@@ -221,29 +239,31 @@ function chart(ex, w) {
   sets.forEach((p, i) => {
     const q = sets[i - 1], top = BASE - p.r * perRep;
     if (p.w !== null) {
-      if (q && q.day === p.day && q.w !== null) lines += `<line class="join" x1="${q.x}" y1="${y(q.w)}" x2="${p.x}" y2="${y(p.w)}" style="stroke:${q.c === p.c ? p.c : 'var(--join)'}"/>`;
+      if (q && q.day === p.day && q.w !== null) lines += `<line class="join${p.d ? ' drop' : ''}" x1="${q.x}" y1="${y(q.w)}" x2="${p.x}" y2="${y(p.w)}" style="stroke:${q.c === p.c ? p.c : 'var(--join)'}"/>`;
       points += `<circle cx="${p.x}" cy="${y(p.w)}" r="2.6" style="fill:${p.c}"/><text class="value" x="${p.x}" y="${y(p.w) - 8}">${fmt(p.w)}</text>`;
     }
-    points += `<rect x="${p.x - 2}" y="${top}" width="4" height="${BASE - top}" style="fill:${p.c}"/><text class="value" x="${p.x}" y="${top - 5}">${fmt(p.r)}</text><text x="${p.x}" y="${BASE + 15}">${p.k}</text>`;
+    points += `<rect x="${p.d ? p.x - 1 : p.x - 2}" y="${top}" width="${p.d ? 2 : 4}" height="${BASE - top}" style="fill:${p.c}"/><text class="value" x="${p.x}" y="${top - 5}">${fmt(p.r)}</text><text x="${p.x}" y="${BASE + 15}">${p.k}</text>`;
   });
   const dates = marks.map(m => `<text${m.now ? ' class="now"' : ''} x="${m.x}" y="${BASE + 31}">${m.text}</text>`).join('');
-  const label = marks.map((m, n) => `${m.text}: ${sets.filter(p => p.day === n).map(p => `${p.w === null ? '' : `${fmt(p.w)} ${unit}, `}${fmt(p.r)} ${repsName.toLowerCase()}`).join('; ')}`).join('. ');
+  const label = marks.map((m, n) => `${m.text}: ${sets.filter(p => p.day === n).map(p => `${p.d ? 'drop set ' : ''}${p.w === null ? '' : `${fmt(p.w)} ${unit}, `}${fmt(p.r)} ${repsName.toLowerCase()}`).join('; ')}`).join('. ');
   return `<div class="chart"><div class="axes"><h4 class="caps">${loads.length ? `Weight (${unit})` : repsName}</h4><svg width="36" height="${HEIGHT}" aria-hidden="true">
       ${ticks.map(t => `<text x="15" y="${y(t) + 4}">${fmt(t)}</text>`).join('')}${loads.length ? `<text x="15" y="${BASE - 12}">${repsName}</text>` : ''}
       <path class="axis" d="M35.5 8V${BASE}"/><text x="15" y="${BASE + 15}">Set</text></svg></div>
     <div class="plots" tabindex="0" aria-label="Progress graph"><svg width="${width}" height="${HEIGHT}" style="min-width:100%" role="img" aria-label="${label}"><path class="axis" d="M0 ${BASE}H2000"/>${lines}${points}${dates}</svg></div></div>`;
 }
 
-function drawChart(card, ex, w) {
-  const box = card.querySelector('.chart-box');
-  box.innerHTML = chart(ex, w);
+function drawChart(w, n) {
+  const box = app.querySelector(`[data-chart="${n}"]`), ex = w.items[n].ex, graph = chart(ex, w);
+  const first = leader(w, n);
+  box.innerHTML = (graph && isPair(w, first) ? `<div class="chart-name">${esc(exercise(ex).name)}</div>` : '') + graph;
   const c = box.querySelector('.plots');
   if (c) c.scrollLeft = c.scrollWidth;
 }
 
 /* ---------- log page ---------- */
-const PLUS = '<svg class="plus" width="17" height="17" aria-hidden="true"><circle cx="8.5" cy="8.5" r="7.7"/><path d="M8.5 5.2V11.8M5.2 8.5H11.8"/></svg>';
+const PLUS = '<svg class="plus" width="17" height="17" viewBox="0 0 17 17" aria-hidden="true"><circle cx="8.5" cy="8.5" r="7.7"/><path d="M8.5 5.2V11.8M5.2 8.5H11.8"/></svg>';
 const CALENDAR = '<svg width="20" height="19" viewBox="0 0 19 18" aria-hidden="true"><path d="M1 5.5H18M5.5 1V5.5M13.5 1V5.5"/>' + [[3.5, 10], [7.5, 10], [11.5, 10], [15.5, 10], [3.5, 14.5], [7.5, 14.5], [11.5, 14.5]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.1"/>`).join('') + '</svg>';
+const CHECK = '<button class="check" data-go="#/" aria-label="Back to log"><span><svg width="13" height="11" aria-hidden="true"><path d="M1 6L4.7 9.7L12 1.3"/></svg></span></button>';
 const monthName = m => headline(m.toLocaleDateString(undefined, m.getFullYear() === new Date().getFullYear() ? { month: 'long' } : { month: 'long', year: 'numeric' }));
 const TRASH = '<svg width="17" height="19" aria-hidden="true"><path d="M1 4H16M5.8 4V1.8Q5.8 1 6.6 1H10.4Q11.2 1 11.2 1.8V4M2.8 4L3.6 16.6Q3.7 18 5 18H12Q13.3 18 13.4 16.6L14.2 4M6.7 7.5L7 14.5M10.3 7.5L10 14.5"/></svg>';
 function logPage() {
@@ -275,7 +295,11 @@ function logPage() {
     html += '<div class="log">';
     for (const w of list) {
       const d = toDate(w.date);
-      const lines = w.items.map(i => { const c = i.sets.filter(done).length; return `<small>${c ? c + 'x ' : ''}${esc(exercise(i.ex).name)}</small>`; }).join('');
+      const line = i => {
+        const all = i.sets.filter(done), drops = all.filter(s => s.d).length, c = all.length - drops;
+        return `<small><span>${c ? c + 'x ' : ''}${esc(exercise(i.ex).name)}</span>${drops ? `<b>+ ${drops} drop${drops === 1 ? '' : 's'}</b>` : ''}</small>`;
+      };
+      const lines = w.items.map((i, n) => i.joined ? '' : isPair(w, n) ? `<span class="joined">${line(i)}${line(w.items[n + 1])}</span>` : line(i)).join('');
       html += `<div class="swipe" data-workout="${esc(w.id)}"><button class="trash" data-do="delete-workout" aria-label="Delete">${TRASH}</button><button class="entry" data-go="#/w/${esc(w.id)}"><span class="date"><b class="serif">${d.getDate()}</b><span class="caps soft">${show(d, { weekday: 'short' })}</span></span><span><span class="entry-head"><span class="name serif">${headline(w.name || 'Workout')}</span><span class="soft time">${w.running ? 'Now' : minutes(w) ? minutes(w) + ' min' : ''}</span></span>${lines}</span></button></div>`;
     }
     html += '</div>';
@@ -290,7 +314,7 @@ function calendarPage() {
   for (const w of db.workouts.filter(logged).sort(inOrder)) days.set(w.date, [...(days.get(w.date) || []), w]);
   const months = [...new Set([today, ...days.keys()].map(d => d.slice(0, 7)))].sort().reverse();
   const letters = [1, 2, 3, 4, 5, 6, 7].map(n => `<span>${show(new Date(2024, 0, n), { weekday: 'narrow' })}</span>`).join(''); // January 1, 2024 was a Monday
-  app.innerHTML = `<div class="pinned"><div class="top caps"><button class="link" data-go="#/">Log</button><span class="soft">Calendar</span></div><div class="calendar letters" aria-hidden="true">${letters}</div></div>` + months.map(k => {
+  app.innerHTML = `<div class="pinned"><div class="top caps">${CHECK}<span class="soft">Calendar</span></div><div class="calendar letters" aria-hidden="true">${letters}</div></div>` + months.map(k => {
     const first = toDate(k + '-01'), count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
     let cells = '';
     for (let n = 1; n <= count; n++) {
@@ -381,15 +405,13 @@ function drawClock(w) {
   app.querySelector('.clock').textContent = w.running || minutes(w) ? `${minutes(w)} min` : '';
 }
 // The top row stays on screen, so the log is always one tap away.
-const topRow = w => w.running
-  ? '<button class="link" data-go="#/">Log</button><span class="clock caps soft"></span><button class="link finish" data-do="finish"><span>Finish</span></button>'
-  : '<button class="check" data-go="#/" aria-label="Back to log"><span><svg width="13" height="11" aria-hidden="true"><path d="M1 6L4.7 9.7L12 1.3"/></svg></span></button><span class="clock caps soft"></span><span class="check"></span>';
+const topRow = w => `${CHECK}<span class="clock caps soft"></span>${w.running ? '<button class="link finish" data-do="finish"><span>Finish</span></button>' : '<span class="check"></span>'}`;
 function workoutPage(w) {
   const row = (which, name) => `<label class="when"><span>${name}</span><span class="soft"></span><input type="datetime-local" data-time="${which}" aria-label="${name} date and time"></label>`;
   app.innerHTML = `<div class="top pinned">${topRow(w)}</div>
     <h1 class="title">${titleButton(w)}</h1>
     <div class="times">${row('start', 'Start')}${row('end', 'End')}</div>
-    ${w.items.map((i, n) => `<section class="item" data-item="${n}"></section>`).join('')}
+    ${w.items.map((i, n) => i.joined ? '' : `<section class="item" data-item="${n}"></section>`).join('')}
     <button class="main" data-go="#/add/${esc(w.id)}">${PLUS}Add exercise</button>
     <button class="link delete" data-do="delete-workout">Delete workout</button>
     <dialog class="menu"></dialog>`;
@@ -397,32 +419,89 @@ function workoutPage(w) {
   w.items.forEach((i, n) => drawItem(w, n));
 }
 
+const DOTS = '<svg width="15" height="3" aria-hidden="true"><circle cx="1.5" cy="1.5" r="1.2"/><circle cx="7.5" cy="1.5" r="1.2"/><circle cx="13.5" cy="1.5" r="1.2"/></svg>';
+const dots = name => `<button class="x dots" data-do="menu" aria-label="Options for ${esc(name)}">${DOTS}</button>`;
+const card = n => app.querySelector(`section[data-item="${n}"]`);
+const rowNames = (unit, reps) => `<div class="row names caps"><span class="n">Set</span><span><button class="unit caps" data-do="unit" aria-label="Weight in ${unit}. Tap to change.">${unit}</button></span><span>${reps}</span><span class="memo-name">Notes</span><span></span></div>`;
+
+// One line to type in. Dim numbers are from the same set, or the same drop, last time.
+function setRow(w, n, k, mark, label, last) {
+  const item = w.items[n], s = item.sets[k], unit = unitOf(item.ex), repsName = (exercise(item.ex).reps || 'Reps').toLowerCase(), p = last;
+  const hintW = p && p.w !== null ? fmt(inUnit(p.w, p.u, unit)) : '–', hintR = p ? fmt(p.r) : '–', hintN = p ? p.n : '';
+  return `<div class="row${s.d ? ' drop' : ''}" data-item="${n}" data-set="${k}"><span class="n serif">${mark}</span>
+        <input data-num="w" inputmode="decimal" autocomplete="off" aria-label="${label} weight" placeholder="${hintW}" value="${s.w === null ? '' : fmt(s.w)}">
+        <input data-num="r" inputmode="numeric" autocomplete="off" aria-label="${label} ${repsName}" placeholder="${hintR}" value="${s.r === null ? '' : fmt(s.r)}">
+        <span class="memo" data-text="${esc(s.n || hintN)}"><textarea data-note rows="1" maxlength="${NOTE_LENGTH}" autocomplete="off" enterkeyhint="done" aria-label="${label} notes" placeholder="${esc(hintN)}">${esc(s.n)}</textarea></span>
+        <button class="x" data-do="delete-set" aria-label="Remove ${label[0].toLowerCase()}${label.slice(1)}">×</button></div>`;
+}
+// A set and the drops under it.
+function groupRows(w, n, g, mark, who = '') {
+  const item = w.items[n], last = lastTime(item.ex, w), then = groups(last)[g] || [];
+  return (groups(item.sets)[g] || []).map((k, at) => setRow(w, n, k, at ? 'drop' : mark, `${who}${at ? `Set ${g + 1} drop ${at}` : `Set ${g + 1}`}`, last[then[at]])).join('');
+}
+
 function drawItem(w, n) {
-  const item = w.items[n], ex = exercise(item.ex), unit = unitOf(item.ex), last = lastTime(item.ex, w);
-  const card = app.querySelector(`[data-item="${n}"]`), repsName = ex.reps || 'Reps';
-  card.innerHTML = `<div class="item-head">${iconSvg(ex)}<h3>${esc(ex.name)}</h3><button class="x dots" data-do="menu" aria-label="Options for ${esc(ex.name)}"><svg width="15" height="3" aria-hidden="true"><circle cx="1.5" cy="1.5" r="1.2"/><circle cx="7.5" cy="1.5" r="1.2"/><circle cx="13.5" cy="1.5" r="1.2"/></svg></button></div>
-    <div class="row names caps"><span class="n">Set</span><span><button class="unit caps" data-do="unit" aria-label="Weight in ${unit}. Tap to change.">${unit}</button></span><span>${shortReps(ex)}</span><span class="memo-name">Notes</span><span></span></div>
-    ${item.sets.map((s, k) => {
-      const p = last[k], hintW = p && p.w !== null ? fmt(inUnit(p.w, p.u, unit)) : '–', hintR = p ? fmt(p.r) : '–', hintN = p ? p.n : '';
-      return `<div class="row" data-set="${k}"><span class="n serif">${k + 1}</span>
-        <input data-num="w" inputmode="decimal" autocomplete="off" aria-label="Set ${k + 1} weight" placeholder="${hintW}" value="${s.w === null ? '' : fmt(s.w)}">
-        <input data-num="r" inputmode="numeric" autocomplete="off" aria-label="Set ${k + 1} ${repsName.toLowerCase()}" placeholder="${hintR}" value="${s.r === null ? '' : fmt(s.r)}">
-        <span class="memo" data-text="${esc(s.n || hintN)}"><textarea data-note rows="1" maxlength="${NOTE_LENGTH}" autocomplete="off" enterkeyhint="done" aria-label="Set ${k + 1} notes" placeholder="${esc(hintN)}">${esc(s.n)}</textarea></span>
-        <button class="x" data-do="delete-set" aria-label="Remove set ${k + 1}">×</button></div>`;
-    }).join('')}
-    <button class="link add" data-do="add-set">${PLUS}Add set</button><div class="chart-box"></div>`;
-  drawChart(card, item.ex, w);
+  n = leader(w, n);
+  if (isPair(w, n)) return drawPair(w, n);
+  const item = w.items[n], ex = exercise(item.ex);
+  card(n).classList.remove('pair');
+  card(n).innerHTML = `<div class="item-head">${iconSvg(ex)}<h3>${esc(ex.name)}</h3>${dots(ex.name)}</div>
+    ${rowNames(unitOf(item.ex), shortReps(ex))}
+    ${groups(item.sets).map((g, at) => groupRows(w, n, at, at + 1)).join('')}
+    <div class="adds"><button class="link" data-do="add-set" aria-label="Add set">${PLUS}Set</button><button class="link" data-do="add-drop" aria-label="Add drop set">${PLUS}Drop set</button><button class="link" data-go="#/add/${esc(w.id)}/${n}" aria-label="Add superset">${PLUS}Superset</button></div><div class="chart-box" data-chart="${n}"></div>`;
+  drawChart(w, n);
+}
+
+// A superset: set 1 of both exercises, then set 2 of both, in the order you lift.
+function evenOut(a, b) {
+  const most = Math.max(groups(a.sets).length, groups(b.sets).length);
+  for (const i of [a, b]) while (groups(i.sets).length < most) i.sets.push(emptySet(i.ex));
+}
+function drawPair(w, n) {
+  const both = [n, n + 1], items = both.map(i => w.items[i]), exs = items.map(i => exercise(i.ex));
+  evenOut(...items);
+  const units = items.map(i => unitOf(i.ex)), mixed = units[0] !== units[1], reps = exs.map(shortReps);
+  // Said beside the name only when the two exercises count differently, such as kg and lb, or reps and seconds.
+  const notes = both.map((i, side) => { const say = [mixed && units[side], reps[0] !== reps[1] && reps[side].toLowerCase()].filter(Boolean); return say.length ? ` (${say.join(', ')})` : ''; });
+  card(n).classList.add('pair');
+  card(n).innerHTML = `<div class="item-head"><span class="caps pair-mark">Superset</span>${dots(pairName(w, n))}</div>
+    ${exs.map(ex => `<div class="item-head pair-name">${iconSvg(ex)}<h3>${esc(ex.name)}</h3></div>`).join('')}
+    ${rowNames(mixed ? units.join('/') : units[0], reps[0] === reps[1] ? reps[0] : 'Reps')}
+    ${groups(items[0].sets).map((g, at) => `<div class="round">${both.map((i, side) => `<div class="who">${esc(exs[side].name)}${notes[side]}</div>${groupRows(w, i, at, side ? '' : at + 1, `${esc(exs[side].name)}, `)}`).join('')}</div>`).join('')}
+    <div class="adds"><button class="link" data-do="add-round" aria-label="Add a set of both">${PLUS}Set of both</button></div>${both.map(i => `<div class="chart-box" data-chart="${i}"></div>`).join('')}`;
+  both.forEach(i => drawChart(w, i));
+}
+// Joins another exercise to exercise n. One that is already in the workout moves up with its sets.
+function join(w, n, id) {
+  const from = w.items.findIndex(i => i.ex === id);
+  const second = from < 0 ? { ...emptyItem(id, w), sets: [] } : w.items.splice(from, 1)[0];
+  const at = from >= 0 && from < n ? n - 1 : n;
+  second.joined = true;
+  w.items.splice(at + 1, 0, second);
+  evenOut(w.items[at], second);
+  save(w);
+  return at;
+}
+// Removing one line of a superset empties it, so the other exercise's sets stay in step. An empty pair of lines goes.
+function clearFromPair(w, n, k) {
+  const first = leader(w, n), items = [w.items[first], w.items[first + 1]], item = w.items[n];
+  if (item.sets[k].d) return item.sets.splice(k, 1);
+  const g = groups(item.sets).findIndex(list => list[0] === k);
+  item.sets.splice(k, groups(item.sets)[g].length, emptySet(item.ex));
+  if (items.every(i => groups(i.sets)[g].every(at => isEmpty(i.sets[at])))) for (const i of items) { const list = groups(i.sets)[g]; i.sets.splice(list[0], list.length); }
 }
 
 // The small menu behind the three dots.
 function openMenu(w, n) {
-  const menu = app.querySelector('.menu'), name = esc(exercise(w.items[n].ex).name);
+  const menu = app.querySelector('.menu'), pair = isPair(w, n), name = esc(pairName(w, n));
+  const each = (what, kind, icon, extra = '') => (pair ? [n, n + 1] : [n]).map(i => `<button${extra} data-do="${what}" data-item="${i}"><span>${kind}${pair ? ` ${esc(exercise(w.items[i].ex).name)}` : ''}</span>${icon}</button>`).join('');
   menu.dataset.item = n;
-  menu.setAttribute('aria-label', `Options for ${exercise(w.items[n].ex).name}`);
+  menu.setAttribute('aria-label', `Options for ${pairName(w, n)}`);
   menu.innerHTML = `<div class="menu-head"><span class="serif">${name}</span><button class="x" data-do="close-menu" aria-label="Close">×</button></div>
-    <button data-do="edit-item">Edit${PEN}</button>
-    ${w.items.length > 1 ? `<button data-go="#/order/${esc(w.id)}">Move${GRIP}</button>` : ''}
-    <button class="bad" data-do="delete-item">Delete${MINUS}</button>`;
+    ${each('edit-item', 'Edit', PEN)}
+    ${pair ? `<button data-do="unlink">Unlink superset${UNLINK}</button>` : ''}
+    ${w.items.length > (pair ? 2 : 1) ? `<button data-go="#/order/${esc(w.id)}">Move${GRIP}</button>` : ''}
+    ${each('delete-item', 'Delete', MINUS, ' class="bad"')}`;
   menu.showModal();
 }
 
@@ -430,6 +509,7 @@ function openMenu(w, n) {
 const named = name => exercises().find(e => e.name.toLowerCase() === name.toLowerCase());
 function editForm(w, n) {
   const menu = app.querySelector('.menu');
+  menu.dataset.item = n;
   menu.innerHTML = `<form class="edit"><div class="top"><button type="button" class="link" data-do="close-menu">Cancel</button><button class="link">Save</button></div>
     <input class="serif" name="name" aria-label="Exercise name" maxlength="60" autocomplete="off" enterkeyhint="done" value="${esc(exercise(w.items[n].ex).name)}">
     <p class="soft" role="status">Changes the name in every workout. Your sets and graph stay the same.</p></form>`;
@@ -463,20 +543,22 @@ if (window.visualViewport) for (const type of ['resize', 'scroll']) visualViewpo
 
 /* ---------- exercise order page ---------- */
 const PEN = '<svg width="13" height="13" aria-hidden="true"><path fill="none" d="M1.5 11.5l.6-2.6L9.4 1.6l2 2-7.3 7.3z"/></svg>';
+const UNLINK = '<svg width="15" height="9" aria-hidden="true"><path fill="none" d="M5.5 1H4.5a3.5 3.5 0 0 0 0 7h1M9.5 1h1a3.5 3.5 0 0 1 0 7h-1"/></svg>';
 const GRIP = '<svg width="11" height="7" aria-hidden="true"><path d="M0 .5H11M0 3.5H11M0 6.5H11"/></svg>';
 const MINUS = '<svg class="minus" width="15" height="15" aria-hidden="true"><circle cx="7.5" cy="7.5" r="6.9"/><path d="M4.5 7.5H10.5"/></svg>';
-// Works on a list of positions, so the workout itself only changes when Done is tapped.
+// A superset moves as one row. Works on a list of positions, so the workout itself only changes when Done is tapped.
 let order = null;
 function orderPage(w) {
-  order = { items: [...w.items], keys: w.items.map((i, k) => k) };
+  const start = w.items.map((i, k) => k).filter(k => !w.items[k].joined);
+  order = { items: [...w.items], start, keys: [...start], names: start.reduce((all, k) => ({ ...all, [k]: pairName(w, k) }), {}) };
   app.innerHTML = `<div class="top pinned"><button class="link" data-go="#/w/${esc(w.id)}">Cancel</button><button class="link" data-do="save-order">Done</button></div>
     <h1 class="order-title">Exercise <i>order</i></h1><ul class="order"></ul>`;
   drawOrder();
 }
 function drawOrder() {
   app.querySelector('.order').innerHTML = order.keys.map(k => {
-    const name = esc(exercise(order.items[k].ex).name);
-    return `<li data-key="${k}"><button data-do="order-remove" aria-label="Remove ${name}">${MINUS}</button><span class="serif">${name}</span><button class="grip" aria-label="Move ${name}. Drag, or use the up and down arrow keys.">${GRIP}</button></li>`;
+    const name = esc(order.names[k]), pair = isPair(order, k);
+    return `<li data-key="${k}"><button data-do="order-remove" aria-label="Remove ${name}">${MINUS}</button><span class="serif">${pair ? `<span class="joined">${[k, k + 1].map(i => `<span>${esc(exercise(order.items[i].ex).name)}</span>`).join('')}</span>` : name}</span><button class="grip" aria-label="Move ${name}. Drag, or use the up and down arrow keys.">${GRIP}</button></li>`;
   }).join('');
 }
 function removeFromOrder(key) {
@@ -484,7 +566,7 @@ function removeFromOrder(key) {
   const mine = order, at = order.keys.indexOf(key);
   order.keys.splice(at, 1);
   drawOrder();
-  toast(`${exercise(order.items[key].ex).name} removed`, () => {
+  toast(`${order.names[key]} removed`, () => {
     if (order !== mine) return;
     order.keys.splice(Math.min(at, order.keys.length), 0, key);
     drawOrder();
@@ -492,10 +574,10 @@ function removeFromOrder(key) {
 }
 function saveOrder(w) {
   if (held) return;
-  const { items, keys } = order, page = `#/w/${w.id}`;
+  const { items, start, keys } = order, page = `#/w/${w.id}`;
   toastBox.hidden = true;
-  if (keys.length !== items.length || keys.some((k, n) => k !== n))
-    undoable(keys.length < items.length ? 'Exercises updated' : 'Order saved', () => { w.items = keys.map(k => items[k]); w.sample = false; }, page);
+  if (keys.length !== start.length || keys.some((k, n) => k !== start[n]))
+    undoable(keys.length < start.length ? 'Exercises updated' : 'Order saved', () => { w.items = keys.flatMap(k => isPair({ items }, k) ? [items[k], items[k + 1]] : [items[k]]); w.sample = false; }, page);
   go(page);
 }
 
@@ -573,9 +655,16 @@ app.addEventListener('keydown', e => {
 
 /* ---------- exercise bank ---------- */
 let filter = { text: '', part: '' };
+// Choosing the second exercise of a superset uses the same page, with the first exercise's position in the address.
+function supersetStart(w) {
+  const at = location.hash.split('/')[3], n = Number(at);
+  return at && w.items[n] && !w.items[n].joined && !isPair(w, n) ? n : null;
+}
 function bankPage(w) {
-  filter = { text: '', part: '' };
+  const n = supersetStart(w);
+  filter = { text: '', part: '', not: n === null ? [] : w.items.filter((i, k) => k === n || i.joined || isPair(w, k)).map(i => i.ex) };
   app.innerHTML = `<div class="top pinned"><button class="link" data-go="#/w/${esc(w.id)}">Cancel</button><button class="link" data-do="new-exercise">${PLUS}New exercise</button></div>
+    ${n === null ? '' : `<p class="with"><span class="caps pair-mark">Superset with</span> ${esc(exercise(w.items[n].ex).name)}</p>`}
     <input class="search" type="search" placeholder="Search exercises" aria-label="Search exercises" autocomplete="off">
     <div class="parts">${['', ...PARTS].map(p => `<button class="caps" data-part="${p}" aria-pressed="${!p}">${p || 'All'}</button>`).join('')}</div>
     <div id="new"></div><div id="bank"></div>`;
@@ -583,7 +672,7 @@ function bankPage(w) {
 }
 function drawBank() {
   const words = filter.text.toLowerCase().split(/\s+/).filter(Boolean);
-  const all = exercises().filter(e => (!filter.part || e.part === filter.part) && words.every(t => e.name.toLowerCase().includes(t)));
+  const all = exercises().filter(e => !filter.not.includes(e.id) && (!filter.part || e.part === filter.part) && words.every(t => e.name.toLowerCase().includes(t)));
   document.getElementById('bank').innerHTML = PARTS.map(p => {
     const list = all.filter(e => e.part === p).sort((a, b) => a.name.localeCompare(b.name));
     return list.length ? `<h2>${p}</h2><div class="bank">${list.map(e => `<button data-pick="${esc(e.id)}">${iconSvg(e)}<span class="serif">${esc(e.name)}</span></button>`).join('')}</div>` : '';
@@ -596,18 +685,24 @@ function newExerciseForm() {
   document.querySelector('#new input').focus();
 }
 function pick(w, id) {
+  const start = supersetStart(w);
+  if (start !== null) {
+    if (filter.not.includes(id)) return toast(id === w.items[start].ex ? 'Choose a different exercise' : 'That exercise is already in a superset');
+    showItem = join(w, start, id);
+    return go(`#/w/${w.id}`);
+  }
   let n = w.items.findIndex(i => i.ex === id);
   if (n < 0) {
     n = w.items.push(emptyItem(id, w)) - 1;
     save(w);
   }
-  showItem = n;
+  showItem = leader(w, n);
   go(`#/w/${w.id}`);
 }
 
 /* ---------- backup page ---------- */
 function backupPage() {
-  app.innerHTML = `<div class="top"><button class="link" data-go="#/">Back to log</button></div><h1>Back<i>up</i></h1>
+  app.innerHTML = `<div class="top pinned">${CHECK}</div><h1>Back<i>up</i></h1>
     <div class="note"><p>Your workouts are only on this device. Save a copy now and then.</p><button class="main" data-do="backup">Save a copy</button></div>
     <div class="note"><p>Open a saved copy. It replaces what is here now.</p><button class="link" data-do="restore">Choose file</button><input type="file" id="file" accept=".json,application/json" hidden></div>`;
 }
@@ -668,12 +763,13 @@ function render() {
   else if (page === 'backup') backupPage();
   else logPage();
   scrollTo(0, place); // redrawing the same page, such as after Undo, keeps your place
-  if (page === 'w' && showItem !== null) { const c = app.querySelector(`[data-item="${showItem}"]`); if (c) c.scrollIntoView(); }
+  if (page === 'w' && showItem !== null) { const c = card(showItem); if (c) c.scrollIntoView(); }
   showItem = null;
 }
 const current = () => workout(location.hash.split('/')[2]);
 
 /* ---------- taps and typing ---------- */
+const typeIn = (n, k) => app.querySelector(`.row[data-item="${n}"][data-set="${k}"] input`).focus();
 app.addEventListener('click', e => {
   if (e.target.closest('.menu') && performance.now() - askedAt < 350) return; // an accidental double tap
   if (e.target.matches('.menu')) return e.clientY < e.target.getBoundingClientRect().top ? e.target.close() : undefined; // a tap outside the menu
@@ -687,7 +783,7 @@ app.addEventListener('click', e => {
     app.querySelectorAll('[data-part]').forEach(c => c.setAttribute('aria-pressed', c === b));
     return drawBank();
   }
-  const card = b.closest('[data-item]'), n = card && Number(card.dataset.item), item = card && w.items[n];
+  const part = b.closest('[data-item]'), n = part && Number(part.dataset.item), item = part && w.items[n];
   const row = b.closest('[data-set]'), k = row && Number(row.dataset.set);
   switch (b.dataset.do) {
     case 'start': return startWorkout();
@@ -711,19 +807,41 @@ app.addEventListener('click', e => {
     }
     case 'menu': return openMenu(w, n);
     case 'edit-item': return editForm(w, n);
-    case 'close-menu': return card.close();
+    case 'close-menu': return b.closest('dialog').close();
     case 'order-remove': return removeFromOrder(Number(b.parentElement.dataset.key));
     case 'save-order': return saveOrder(w);
-    case 'delete-item': undoable('Exercise removed', () => { w.items.splice(n, 1); }); return workoutPage(w);
-    case 'delete-set': undoable('Set removed', () => { item.sets.splice(k, 1); }); return drawItem(w, n);
-    case 'add-set': {
-      item.sets.push({ w: null, r: null, u: unitOf(item.ex), n: '' }); save(w); drawItem(w, n);
-      return card.querySelector(`[data-set="${item.sets.length - 1}"] input`).focus();
+    case 'delete-item': undoable('Exercise removed', () => { if (isPair(w, n)) delete w.items[n + 1].joined; w.items.splice(n, 1); }); return workoutPage(w);
+    case 'unlink': undoable('Superset unlinked', () => { delete w.items[n + 1].joined; w.sample = false; }); return workoutPage(w);
+    case 'delete-set': {
+      const pair = item.joined || isPair(w, n), group = groups(item.sets).find(g => g.includes(k)), drop = item.sets[k].d;
+      if (pair && !drop) {
+        const first = leader(w, n), at = groups(item.sets).findIndex(x => x[0] === k);
+        const other = w.items[n === first ? first + 1 : first], theirs = groups(other.sets)[at];
+        if (group.every(i => isEmpty(item.sets[i])) && !theirs.every(i => isEmpty(other.sets[i]))) return toast('This line is already empty');
+      }
+      undoable(drop ? 'Drop set removed' : 'Set removed', () => { if (pair) clearFromPair(w, n, k); else item.sets.splice(k, drop ? 1 : group.length); });
+      return drawItem(w, n);
+    }
+    case 'add-set': item.sets.push(emptySet(item.ex)); save(w); drawItem(w, n); return typeIn(n, item.sets.length - 1);
+    case 'add-round': {
+      for (const i of [item, w.items[n + 1]]) i.sets.push(emptySet(i.ex));
+      save(w); drawItem(w, n); return typeIn(n, item.sets.length - 1);
+    }
+    // A drop goes under the last set you logged, above any sets still waiting.
+    case 'add-drop': {
+      let at = item.sets.length;
+      const last = item.sets.map(done).lastIndexOf(true);
+      if (last >= 0) { at = last + 1; while (item.sets[at] && item.sets[at].d) at++; }
+      if (!at) item.sets.push(emptySet(item.ex)), at = 1;
+      item.sets.splice(at, 0, { ...emptySet(item.ex), d: true });
+      save(w); drawItem(w, n); return typeIn(n, at);
     }
     case 'unit': {
       const u = unitOf(item.ex) === 'kg' ? 'lb' : 'kg';
-      db.units[item.ex] = db.lastUnit = u;
-      item.sets.forEach(s => { s.u = u; });
+      // In a superset both exercises change. If they differ, the second follows the first.
+      const second = isPair(w, n) && w.items[n + 1], to = second && unitOf(second.ex) !== unitOf(item.ex) ? unitOf(item.ex) : u;
+      db.lastUnit = to;
+      for (const i of second ? [item, second] : [item]) { db.units[i.ex] = to; i.sets.forEach(s => { s.u = to; }); }
       save(w); return drawItem(w, n);
     }
     case 'new-exercise': return newExerciseForm();
@@ -762,7 +880,7 @@ app.addEventListener('change', e => {
     if (!wrong) applyTimes(w, next);
   }
   if (t.dataset.num) {
-    const card = t.closest('[data-item]'), row = t.closest('[data-set]'), item = w.items[card.dataset.item], s = item.sets[row.dataset.set];
+    const row = t.closest('[data-set]'), n = Number(row.dataset.item), s = w.items[n].sets[row.dataset.set];
     if (Number.isNaN(readNumber(t.value, t.dataset.num === 'r'))) t.setAttribute('aria-invalid', 'true');
     // Reps typed but weight left alone: use the dim weight from last time.
     const wBox = row.querySelector('[data-num="w"]');
@@ -770,7 +888,7 @@ app.addEventListener('change', e => {
     if (t.dataset.num === 'r' && done(s) && !wBox.value && lastWeight >= 0 && lastWeight !== null) {
       s.w = lastWeight; wBox.value = wBox.placeholder; save();
     }
-    drawChart(card, item.ex, w);
+    drawChart(w, n);
   }
 });
 
