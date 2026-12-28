@@ -1,7 +1,7 @@
 // The starter exercise bank and its icons.
 // Each icon is drawn on a 100 x 100 square:
 //   head: where the head goes, body: the person, gear: equipment lines, plates: round weights [x, y, size]
-const PARTS = ['Abs', 'Back', 'Biceps', 'Chest', 'Legs', 'Shoulders', 'Triceps'];
+const PARTS = ['Abs', 'Back', 'Biceps', 'Cardio', 'Chest', 'Legs', 'Shoulders', 'Triceps'];
 
 const dumbbell = (x, y) => `M${x - 8} ${y}H${x + 8}M${x - 8} ${y - 5}V${y + 5}M${x + 8} ${y - 5}V${y + 5}`;
 const dumbbellUp = (x, y) => `M${x} ${y - 8}V${y + 8}M${x - 5} ${y - 8}H${x + 5}M${x - 5} ${y + 8}H${x + 5}`;
@@ -15,6 +15,19 @@ const INCLINE = 'M20 44L46 74H66M46 74V92';
 const INCLINE_BODY = 'M30 42L52 66L72 64L76 92';
 
 const BANK = [
+  // Cardio: only minutes and notes
+  { id: 'cardio-cycling', name: 'Cycling', part: 'Cardio', reps: 'Minutes' },
+  { id: 'cardio-dancing', name: 'Dancing', part: 'Cardio', reps: 'Minutes' },
+  { id: 'cardio-elliptical', name: 'Elliptical', part: 'Cardio', reps: 'Minutes' },
+  { id: 'cardio-hiking', name: 'Hiking', part: 'Cardio', reps: 'Minutes' },
+  { id: 'cardio-incline-walk', name: 'Incline Walk', part: 'Cardio', reps: 'Minutes' },
+  { id: 'cardio-jump-rope', name: 'Jump Rope', part: 'Cardio', reps: 'Minutes' },
+  { id: 'cardio-rowing-machine', name: 'Rowing Machine', part: 'Cardio', reps: 'Minutes' },
+  { id: 'cardio-running', name: 'Running', part: 'Cardio', reps: 'Minutes' },
+  { id: 'cardio-stair-climber', name: 'Stair Climber', part: 'Cardio', reps: 'Minutes' },
+  { id: 'cardio-stationary-bike', name: 'Stationary Bike', part: 'Cardio', reps: 'Minutes' },
+  { id: 'cardio-swimming', name: 'Swimming', part: 'Cardio', reps: 'Minutes' },
+  { id: 'cardio-walking', name: 'Walking', part: 'Cardio', reps: 'Minutes' },
   // Abs
   { id: 'crunches', name: 'Crunches', part: 'Abs', head: [28, 53], body: 'M54 86Q38 84 30 67L52 60M54 86L68 62L80 88', gear: FLOOR },
   { id: 'leg-raises', name: 'Leg Raises', part: 'Abs', head: [14, 82], body: 'M25 85H54L74 42', gear: FLOOR },

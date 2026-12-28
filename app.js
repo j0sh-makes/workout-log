@@ -121,7 +121,9 @@ function samples() {
 }
 
 /* ---------- looking things up ---------- */
-const shortReps = ex => ex.reps === 'Seconds' ? 'Sec' : ex.reps || 'Reps';
+// Cardio is logged in minutes, without weight. This includes activities someone adds themselves.
+const isCardio = ex => ex.part === 'Cardio';
+const shortReps = ex => isCardio(ex) ? 'Minutes' : ex.reps === 'Seconds' ? 'Sec' : ex.reps || 'Reps';
 // Built-in exercises keep their original name in the bank; a changed name is stored in db.names.
 const exercises = () => [...BANK.map(e => db.names[e.id] ? { ...e, name: db.names[e.id] } : e), ...db.custom];
 const exercise = id => exercises().find(e => e.id === id);
@@ -180,6 +182,7 @@ function startWorkout() {
 function emptyItem(id, w) {
   const u = unitOf(id);
   db.units[id] = u;
+  if (isCardio(exercise(id))) return { ex: id, sets: [emptySet(id)] };
   return { ex: id, sets: Array.from({ length: groups(lastTime(id, w)).length || 3 }, () => ({ w: null, r: null, u, n: '' })) };
 }
 
@@ -202,12 +205,12 @@ function newTimes(w, which, t) {
 /* ---------- the graph ---------- */
 // One graph per exercise: weight is the line on top, reps are the bars below, and colors match by weight.
 function chart(ex, w) {
-  const days = history(ex, w), unit = unitOf(ex), repsName = shortReps(exercise(ex));
+  const days = history(ex, w), unit = unitOf(ex), repsName = shortReps(exercise(ex)), cardio = isCardio(exercise(ex));
   if (!days.length) return '';
   const colorOf = new Map(), sets = [], marks = [];
   const long = days.some(d => d.sets.some(o => o.w !== null && fmt(inUnit(o.w, o.u, unit)).length > 4));
-  const STEP = long ? 42 : 35, GAP = 12;
-  let x = 18;
+  const STEP = long ? 42 : 35, GAP = cardio ? 20 : 12;
+  let x = cardio ? 34 : 18;
   days.forEach((d, day) => {
     const from = x;
     let count = 0;
@@ -229,7 +232,7 @@ function chart(ex, w) {
   const TOP = 22, rise = loads.length < 2 ? 0 : Math.min(21 + (loads.length - 2) * 10, 51);
   const y = v => hi === lo ? TOP : TOP + (hi - v) / (hi - lo) * rise;
   const most = Math.max(...sets.map(s => s.r)), perRep = Math.min(4, 48 / most);
-  const BASE = (loads.length ? TOP + rise + 27 : 20) + most * perRep, HEIGHT = BASE + 37;
+  const BASE = (loads.length ? TOP + rise + 27 : 20) + most * perRep, HEIGHT = BASE + (cardio ? 21 : 37);
 
   // Weights beside the axis: the lightest, the heaviest, and any between with room to read.
   const ticks = [];
@@ -242,11 +245,11 @@ function chart(ex, w) {
       if (q && q.day === p.day && q.w !== null) lines += `<line class="join${p.d ? ' drop' : ''}" x1="${q.x}" y1="${y(q.w)}" x2="${p.x}" y2="${y(p.w)}" style="stroke:${q.c === p.c ? p.c : 'var(--join)'}"/>`;
       points += `<circle cx="${p.x}" cy="${y(p.w)}" r="2.6" style="fill:${p.c}"/><text class="value" x="${p.x}" y="${y(p.w) - 8}">${fmt(p.w)}</text>`;
     }
-    points += `<rect x="${p.d ? p.x - 1 : p.x - 2}" y="${top}" width="${p.d ? 2 : 4}" height="${BASE - top}" style="fill:${p.c}"/><text class="value" x="${p.x}" y="${top - 5}">${fmt(p.r)}</text><text x="${p.x}" y="${BASE + 15}">${p.k}</text>`;
+    points += `<rect x="${p.d ? p.x - 1 : p.x - 2}" y="${top}" width="${p.d ? 2 : 4}" height="${BASE - top}" style="fill:${p.c}"/><text class="value" x="${p.x}" y="${top - 5}">${fmt(p.r)}</text>${cardio ? '' : `<text x="${p.x}" y="${BASE + 15}">${p.k}</text>`}`;
   });
-  const dates = marks.map(m => `<text${m.now ? ' class="now"' : ''} x="${m.x}" y="${BASE + 31}">${m.text}</text>`).join('');
+  const dates = marks.map(m => `<text${m.now ? ' class="now"' : ''} x="${m.x}" y="${BASE + (cardio ? 15 : 31)}">${m.text}</text>`).join('');
   const label = marks.map((m, n) => `${m.text}: ${sets.filter(p => p.day === n).map(p => `${p.d ? 'drop set ' : ''}${p.w === null ? '' : `${fmt(p.w)} ${unit}, `}${fmt(p.r)} ${repsName.toLowerCase()}`).join('; ')}`).join('. ');
-  return `<div class="chart"><div class="axes"><h4 class="caps">${loads.length ? `Weight (${unit})` : repsName}</h4><svg width="36" height="${HEIGHT}" aria-hidden="true">
+  return `<div class="chart${cardio ? ' cardio' : ''}"><div class="axes"><h4 class="caps">${loads.length ? `Weight (${unit})` : repsName}</h4><svg width="36" height="${HEIGHT}" aria-hidden="true">
       ${ticks.map(t => `<text x="15" y="${y(t) + 4}">${fmt(t)}</text>`).join('')}${loads.length ? `<text x="15" y="${BASE - 12}">${repsName}</text>` : ''}
       <path class="axis" d="M35.5 8V${BASE}"/><text x="15" y="${BASE + 15}">Set</text></svg></div>
     <div class="plots" tabindex="0" aria-label="Progress graph"><svg width="${width}" height="${HEIGHT}" style="min-width:100%" role="img" aria-label="${label}"><path class="axis" d="M0 ${BASE}H2000"/>${lines}${points}${dates}</svg></div></div>`;
@@ -296,6 +299,7 @@ function logPage() {
     for (const w of list) {
       const d = toDate(w.date);
       const line = i => {
+        if (isCardio(exercise(i.ex))) { const m = i.sets.reduce((sum, s) => sum + (s.r || 0), 0); return `<small><span>${m ? fmt(m) + ' min ' : ''}${esc(exercise(i.ex).name)}</span></small>`; }
         const all = i.sets.filter(done), drops = all.filter(s => s.d).length, c = all.length - drops;
         return `<small><span>${c ? c + 'x ' : ''}${esc(exercise(i.ex).name)}</span>${drops ? `<b>+ ${drops} drop${drops === 1 ? '' : 's'}</b>` : ''}</small>`;
       };
@@ -434,6 +438,21 @@ function setRow(w, n, k, mark, label, last) {
         <span class="memo" data-text="${esc(s.n || hintN)}"><textarea data-note rows="1" maxlength="${NOTE_LENGTH}" autocomplete="off" enterkeyhint="done" aria-label="${label} notes" placeholder="${esc(hintN)}">${esc(s.n)}</textarea></span>
         <button class="x" data-do="delete-set" aria-label="Remove ${label[0].toLowerCase()}${label.slice(1)}">×</button></div>`;
 }
+// One line of cardio: minutes and notes.
+function drawCardio(w, n) {
+  const item = w.items[n], ex = exercise(item.ex), last = lastTime(item.ex, w);
+  card(n).classList.remove('pair');
+  card(n).innerHTML = `<div class="item-head">${iconSvg(ex)}<h3>${esc(ex.name)}</h3>${dots(ex.name)}</div>
+    <div class="row names caps cardio"><span class="n">Min</span><span class="memo-name">Notes</span><span></span></div>
+    ${item.sets.map((s, k) => {
+      const p = last[k], hint = p ? p.n : '';
+      return `<div class="row cardio" data-item="${n}" data-set="${k}">
+        <input data-num="r" inputmode="numeric" autocomplete="off" aria-label="Minutes" placeholder="${p ? fmt(p.r) : '–'}" value="${s.r === null ? '' : fmt(s.r)}">
+        <span class="memo" data-text="${esc(s.n || hint)}"><textarea data-note rows="1" maxlength="${NOTE_LENGTH}" autocomplete="off" enterkeyhint="done" aria-label="Notes" placeholder="${esc(hint)}">${esc(s.n)}</textarea></span>
+        <button class="x" data-do="clear-cardio" aria-label="Clear minutes and notes">×</button></div>`;
+    }).join('')}<div class="chart-box" data-chart="${n}"></div>`;
+  drawChart(w, n);
+}
 // A set and the drops under it.
 function groupRows(w, n, g, mark, who = '') {
   const item = w.items[n], last = lastTime(item.ex, w), then = groups(last)[g] || [];
@@ -444,11 +463,12 @@ function drawItem(w, n) {
   n = leader(w, n);
   if (isPair(w, n)) return drawPair(w, n);
   const item = w.items[n], ex = exercise(item.ex);
+  if (isCardio(ex)) return drawCardio(w, n);
   card(n).classList.remove('pair');
   card(n).innerHTML = `<div class="item-head">${iconSvg(ex)}<h3>${esc(ex.name)}</h3>${dots(ex.name)}</div>
     ${rowNames(unitOf(item.ex), shortReps(ex))}
     ${groups(item.sets).map((g, at) => groupRows(w, n, at, at + 1)).join('')}
-    <div class="adds"><button class="link" data-do="add-set" aria-label="Add set">${PLUS}Set</button><button class="link" data-do="add-drop" aria-label="Add drop set">${PLUS}Drop set</button><button class="link" data-go="#/add/${esc(w.id)}/${n}" aria-label="Add superset">${PLUS}Superset</button></div><div class="chart-box" data-chart="${n}"></div>`;
+    <div class="adds"><button class="link" data-do="add-set" aria-label="Add set">${PLUS}Set</button><button class="link" data-do="add-drop" aria-label="Add drop set"><span class="bronze">${PLUS}</span>Drop set</button><button class="link" data-go="#/add/${esc(w.id)}/${n}" aria-label="Add superset"><span class="red">${PLUS}</span>Superset</button></div><div class="chart-box" data-chart="${n}"></div>`;
   drawChart(w, n);
 }
 
@@ -658,35 +678,38 @@ let filter = { text: '', part: '' };
 // Choosing the second exercise of a superset uses the same page, with the first exercise's position in the address.
 function supersetStart(w) {
   const at = location.hash.split('/')[3], n = Number(at);
-  return at && w.items[n] && !w.items[n].joined && !isPair(w, n) ? n : null;
+  return at && w.items[n] && !w.items[n].joined && !isPair(w, n) && !isCardio(exercise(w.items[n].ex)) ? n : null;
 }
+// Cardio can't be part of a superset.
+const partsFor = superset => PARTS.filter(p => !superset || p !== 'Cardio');
 function bankPage(w) {
   const n = supersetStart(w);
-  filter = { text: '', part: '', not: n === null ? [] : w.items.filter((i, k) => k === n || i.joined || isPair(w, k)).map(i => i.ex) };
+  filter = { text: '', part: '', superset: n !== null, not: n === null ? [] : w.items.filter((i, k) => k === n || i.joined || isPair(w, k)).map(i => i.ex) };
   app.innerHTML = `<div class="top pinned"><button class="link" data-go="#/w/${esc(w.id)}">Cancel</button><button class="link" data-do="new-exercise">${PLUS}New exercise</button></div>
     ${n === null ? '' : `<p class="with"><span class="caps pair-mark">Superset with</span> ${esc(exercise(w.items[n].ex).name)}</p>`}
     <input class="search" type="search" placeholder="Search exercises" aria-label="Search exercises" autocomplete="off">
-    <div class="parts">${['', ...PARTS].map(p => `<button class="caps" data-part="${p}" aria-pressed="${!p}">${p || 'All'}</button>`).join('')}</div>
+    <div class="parts">${['', ...partsFor(n !== null)].map(p => `<button class="caps" data-part="${p}" aria-pressed="${!p}">${p || 'All'}</button>`).join('')}</div>
     <div id="new"></div><div id="bank"></div>`;
   drawBank();
 }
 function drawBank() {
   const words = filter.text.toLowerCase().split(/\s+/).filter(Boolean);
   const all = exercises().filter(e => !filter.not.includes(e.id) && (!filter.part || e.part === filter.part) && words.every(t => e.name.toLowerCase().includes(t)));
-  document.getElementById('bank').innerHTML = PARTS.map(p => {
+  document.getElementById('bank').innerHTML = partsFor(filter.superset).map(p => {
     const list = all.filter(e => e.part === p).sort((a, b) => a.name.localeCompare(b.name));
     return list.length ? `<h2>${p}</h2><div class="bank">${list.map(e => `<button data-pick="${esc(e.id)}">${iconSvg(e)}<span class="serif">${esc(e.name)}</span></button>`).join('')}</div>` : '';
   }).join('') || `<p class="empty">Not in the bank yet.<br><button class="link" data-do="new-exercise">${PLUS}New exercise</button></p>`;
 }
 function newExerciseForm() {
   document.getElementById('new').innerHTML = `<form><label>Name<input name="name" maxlength="60" required autocomplete="off" value="${esc(filter.text)}"></label>
-    <label>Body part<select name="part">${PARTS.map(p => `<option${p === filter.part ? ' selected' : ''}>${p}</option>`).join('')}</select></label>
+    <label>Body part<select name="part">${partsFor(filter.superset).map(p => `<option${p === filter.part ? ' selected' : ''}>${p}</option>`).join('')}</select></label>
     <button class="main">${PLUS}Add</button></form>`;
   document.querySelector('#new input').focus();
 }
 function pick(w, id) {
   const start = supersetStart(w);
   if (start !== null) {
+    if (isCardio(exercise(id))) return toast("Cardio can't be in a superset");
     if (filter.not.includes(id)) return toast(id === w.items[start].ex ? 'Choose a different exercise' : 'That exercise is already in a superset');
     showItem = join(w, start, id);
     return go(`#/w/${w.id}`);
@@ -822,6 +845,10 @@ app.addEventListener('click', e => {
       undoable(drop ? 'Drop set removed' : 'Set removed', () => { if (pair) clearFromPair(w, n, k); else item.sets.splice(k, drop ? 1 : group.length); });
       return drawItem(w, n);
     }
+    case 'clear-cardio':
+      if (isEmpty(item.sets[k])) return toast('This line is already empty');
+      undoable('Cardio cleared', () => { item.sets[k] = emptySet(item.ex); w.sample = false; });
+      return drawItem(w, n);
     case 'add-set': item.sets.push(emptySet(item.ex)); save(w); drawItem(w, n); return typeIn(n, item.sets.length - 1);
     case 'add-round': {
       for (const i of [item, w.items[n + 1]]) i.sets.push(emptySet(i.ex));
@@ -884,8 +911,8 @@ app.addEventListener('change', e => {
     if (Number.isNaN(readNumber(t.value, t.dataset.num === 'r'))) t.setAttribute('aria-invalid', 'true');
     // Reps typed but weight left alone: use the dim weight from last time.
     const wBox = row.querySelector('[data-num="w"]');
-    const lastWeight = readNumber(wBox.placeholder);
-    if (t.dataset.num === 'r' && done(s) && !wBox.value && lastWeight >= 0 && lastWeight !== null) {
+    const lastWeight = wBox && readNumber(wBox.placeholder);
+    if (t.dataset.num === 'r' && wBox && done(s) && !wBox.value && lastWeight >= 0 && lastWeight !== null) {
       s.w = lastWeight; wBox.value = wBox.placeholder; save();
     }
     drawChart(w, n);

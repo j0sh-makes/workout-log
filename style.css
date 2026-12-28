@@ -1,6 +1,6 @@
 :root {
   --page: #e8e5df; --band: #f2f0eb; --ink: #141312; --soft: #5f5a53; --line: #bdb7ad; --axis: #a39c91; --join: #b3aca1;
-  --accent: #702a27; --button: #141312; --on-button: #fff; --bad: #b3261e; --danger: #b3261e;
+  --accent: #702a27; --bronze: #97805a; --red: #a8322b; --button: #141312; --on-button: #fff; --bad: #b3261e; --danger: #b3261e;
   /* graph colors, one per weight */
   --c0: #141312; --c1: #cf2a1c; --c2: #1f49d6; --c3: #1c7a4a; --c4: #a86f00; --c5: #7a3fb0; --c6: #0e7f92; --c7: #c2337f;
   --serif: "Bodoni 72", Didot, "Bodoni MT", "Playfair Display", Georgia, serif;
@@ -10,7 +10,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --page: #131211; --band: #1e1c1a; --ink: #f1eee8; --soft: #a8a198; --line: #3d3a35; --axis: #6b665e; --join: #5a554e;
-    --accent: #cf7168; --button: #f1eee8; --on-button: #131211; --bad: #ff8f85;
+    --accent: #cf7168; --bronze: #c9ae80; --red: #e0776c; --button: #f1eee8; --on-button: #131211; --bad: #ff8f85;
     --c0: #f1eee8; --c1: #ff6a5a; --c2: #7f9dff; --c3: #5cc48c; --c4: #e0ac48; --c5: #c295f0; --c6: #55bfd0; --c7: #f285b8;
   }
 }
@@ -137,9 +137,12 @@ h1.title { font-size: clamp(42px, 14vw, 60px); margin: 14px 0 22px -2px; }
 .memo textarea:focus { outline: 0; border-color: var(--ink); }
 .memo textarea::placeholder { color: var(--soft); opacity: .55; font-style: italic; }
 .unit { min-height: 44px; margin: -10px 0; padding: 0 10px; text-decoration: underline; text-underline-offset: 4px; }
-.adds { display: flex; gap: 18px; border-top: 1px solid var(--line); }
-.adds .link { font-size: 11.5px; letter-spacing: .12em; white-space: nowrap; }
-.adds .plus { width: 15px; height: 15px; margin-right: 7px; }
+.adds { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); }
+.adds .link { font-size: 10px; letter-spacing: .12em; white-space: nowrap; }
+.adds .plus { width: 13px; height: 13px; margin-right: 6px; stroke-width: 1.4; }
+.adds .link, .adds span { display: inline-flex; align-items: center; }
+.bronze { color: var(--bronze); }
+.red { color: var(--red); }
 .row.drop { border-top-style: dotted; }
 .row.drop .n { font: 11px var(--sans); letter-spacing: 0; }
 .pair { position: relative; }
@@ -152,7 +155,7 @@ h1.title { font-size: clamp(42px, 14vw, 60px); margin: 14px 0 22px -2px; }
 .round { border-top: 1px solid var(--line); padding-bottom: 4px; }
 .round .row:not(.drop) { border-top: 0; margin-top: -4px; }
 .who { padding: 8px 0 0 34px; font-size: 12px; line-height: 1.2; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chart-name { border-top: 1px solid var(--line); padding-top: 8px; font-size: 13px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chart-name { border-top: 1px solid var(--line); padding-top: 8px; font-size: 12px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chart-name + .chart { border-top: 0; padding-top: 0; }
 .with { margin: 14px 0 0; }
 .with .caps { margin-right: 6px; }
@@ -205,17 +208,23 @@ h1.order-title { font-size: 26px; letter-spacing: -.02em; margin: 6px 0 14px; }
 /* graph: the axes stay still while the plots scroll */
 .chart { display: flex; border-top: 1px solid var(--line); padding-top: 4px; }
 .axes { flex: none; width: 36px; }
-.chart h4 { height: 24px; line-height: 28px; font-size: 11px; letter-spacing: .12em; margin: 0; font-weight: 400; white-space: nowrap; position: relative; z-index: 1; width: max-content; pointer-events: none; }
+.chart h4 { height: 24px; line-height: 28px; font-size: 9.5px; letter-spacing: .12em; margin: 0; font-weight: 400; white-space: nowrap; position: relative; z-index: 1; width: max-content; pointer-events: none; }
 .plots { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-mask: linear-gradient(90deg, transparent 2px, #000 12px); mask: linear-gradient(90deg, transparent 2px, #000 12px); }
 .plots::-webkit-scrollbar, .parts::-webkit-scrollbar { display: none; }
 .plots svg { margin-top: 24px; }
 .chart svg { display: block; }
-.chart text { font: 11px var(--sans); fill: var(--soft); text-anchor: middle; }
-.chart .value { font-size: 12px; fill: var(--ink); paint-order: stroke; stroke: var(--page); stroke-width: 3px; stroke-linejoin: round; }
+.chart text { font: 9.5px var(--sans); fill: var(--soft); text-anchor: middle; }
+.chart .value { font-size: 10.5px; fill: var(--ink); paint-order: stroke; stroke: var(--page); stroke-width: 3px; stroke-linejoin: round; }
 .chart .now { fill: var(--ink); }
 .chart .axis { stroke: var(--axis); fill: none; }
 .chart .join { stroke-width: 1.4; }
 .chart .join.drop { stroke-dasharray: 2 3; }
+
+/* cardio: minutes and notes, and a graph with one bar each time */
+.row.cardio { grid-template-columns: 52px minmax(0, 1fr) 32px; }
+.row.cardio input { text-align: left; }
+.chart.cardio .axes { width: 0; }
+.chart.cardio .axes svg { display: none; }
 
 /* exercise bank */
 .search { width: 100%; height: 52px; border: 0; border-bottom: 1px solid var(--ink); background: none; font-family: var(--serif); font-size: 28px; letter-spacing: -.02em; padding: 0; margin-top: 8px; -webkit-appearance: none; appearance: none; outline: 0; }
