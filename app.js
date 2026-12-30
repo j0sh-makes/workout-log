@@ -75,7 +75,7 @@ function load() {
     }
     catch (e) { try { localStorage.setItem(KEY + '-damaged', raw); } catch (e2) { /* nothing more to do */ } }
   }
-  return { v: 1, workouts: BLANK ? [] : samples(), custom: [], names: {}, units: {}, lastUnit: 'kg' };
+  return { v: 1, workouts: BLANK ? [] : samples(), custom: [], names: {}, units: {}, lastUnit: 'kg', parts: {} };
 }
 
 function save(edited) {
@@ -89,7 +89,7 @@ function clean(d) {
   if (!d || !Array.isArray(d.workouts) || !Array.isArray(d.custom)) throw new Error('Not a workout backup');
   const unit = u => u === 'lb' ? 'lb' : 'kg';
   const num = n => typeof n === 'number' && isFinite(n) && n >= 0 ? n : null;
-  const out = { v: 1, custom: [], names: {}, workouts: [], units: {}, lastUnit: unit(d.lastUnit) };
+  const out = { v: 1, custom: [], names: {}, workouts: [], units: {}, lastUnit: unit(d.lastUnit), parts: {} };
   for (const c of d.custom) out.custom.push({ id: String(c.id), name: String(c.name), part: PARTS.includes(c.part) ? c.part : PARTS[0] });
   const known = new Set([...BANK, ...out.custom].map(e => e.id));
   for (const w of d.workouts) {
@@ -105,6 +105,7 @@ function clean(d) {
   }
   for (const [k, u] of Object.entries(d.units || {})) if (known.has(k)) out.units[k] = unit(u);
   for (const e of BANK) if (d.names && typeof d.names[e.id] === 'string' && d.names[e.id]) out.names[e.id] = d.names[e.id];
+  for (const e of BANK) if (d.parts && !isCardio(e) && partsFor(true).includes(d.parts[e.id])) out.parts[e.id] = d.parts[e.id];
   return out;
 }
 
@@ -122,10 +123,10 @@ function samples() {
 
 /* ---------- looking things up ---------- */
 // Cardio is logged in minutes, without weight. This includes activities someone adds themselves.
-const isCardio = ex => ex.part === 'Cardio';
+function isCardio(ex) { return ex.part === 'Cardio'; }
 const shortReps = ex => isCardio(ex) ? 'Minutes' : ex.reps === 'Seconds' ? 'Sec' : ex.reps || 'Reps';
-// Built-in exercises keep their original name in the bank; a changed name is stored in db.names.
-const exercises = () => [...BANK.map(e => db.names[e.id] ? { ...e, name: db.names[e.id] } : e), ...db.custom];
+// Built-in exercises stay as they are in the bank; a changed name or body part is stored in db.names and db.parts.
+const exercises = () => [...BANK.map(e => ({ ...e, name: db.names[e.id] || e.name, part: db.parts[e.id] || e.part })), ...db.custom];
 const exercise = id => exercises().find(e => e.id === id);
 const workout = id => db.workouts.find(w => w.id === id);
 const inOrder = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.start || a.created) - (b.start || b.created);
@@ -542,29 +543,30 @@ function openMenu(w, n) {
 // Changing a name. Workouts point to the exercise itself, so its sets and graph stay with it.
 const named = name => exercises().find(e => e.name.toLowerCase() === name.toLowerCase());
 function editForm(w, n) {
-  const menu = app.querySelector('.menu');
+  const menu = app.querySelector('.menu'), ex = exercise(w.items[n].ex), cardio = isCardio(ex);
   menu.dataset.item = n;
   menu.innerHTML = `<form class="edit"><div class="top"><button type="button" class="link" data-do="close-menu">Cancel</button><button class="link">Save</button></div>
-    <input class="serif" name="name" aria-label="Exercise name" maxlength="60" autocomplete="off" enterkeyhint="done" value="${esc(exercise(w.items[n].ex).name)}">
-    <p class="soft" role="status">Changes the name in every workout. Your sets and graph stay the same.</p></form>`;
+    <label>Exercise<input name="exercise" maxlength="60" autocomplete="off" enterkeyhint="done" value="${esc(ex.name)}"></label>
+    ${cardio ? '' : partBox(partsFor(true), ex.part)}
+    <p class="soft" role="status">Changes every workout. Your ${cardio ? 'minutes' : 'sets'} and graph stay the same.</p></form>`;
   const box = menu.querySelector('input');
   box.focus();
   box.setSelectionRange(box.value.length, box.value.length);
 }
-function renameExercise(w, n, form) {
-  const id = w.items[n].ex, name = form.name.value.replace(/\s+/g, ' ').trim(), same = name && named(name);
+function changeExercise(w, n, form) {
+  const id = w.items[n].ex, old = exercise(id), box = form.elements.part, part = box ? box.value : old.part, name = form.exercise.value.replace(/\s+/g, ' ').trim(), same = name && named(name);
   if (!name || (same && same.id !== id)) {
-    form.name.setAttribute('aria-invalid', 'true');
+    form.exercise.setAttribute('aria-invalid', 'true');
     form.querySelector('p').textContent = name ? 'Another exercise already has that name.' : 'Type a name.';
-    return form.name.focus();
+    return form.exercise.focus();
   }
   form.closest('dialog').close();
-  if (name === exercise(id).name) return;
-  undoable('Name changed', () => {
-    const own = db.custom.find(e => e.id === id);
-    if (own) own.name = name;
-    else if (name === BANK.find(e => e.id === id).name) delete db.names[id];
-    else db.names[id] = name;
+  if (name === old.name && part === old.part) return;
+  undoable(part === old.part ? 'Name changed' : name === old.name ? `Moved to ${part}` : 'Exercise changed', () => {
+    const own = db.custom.find(e => e.id === id), first = BANK.find(e => e.id === id);
+    if (own) return Object.assign(own, { name, part });
+    if (name === first.name) delete db.names[id]; else db.names[id] = name;
+    if (part === first.part) delete db.parts[id]; else db.parts[id] = part;
   });
   drawItem(w, n);
 }
@@ -694,7 +696,7 @@ function supersetStart(w) {
   return at && w.items[n] && !w.items[n].joined && !isPair(w, n) && !isCardio(exercise(w.items[n].ex)) ? n : null;
 }
 // Cardio can't be part of a superset.
-const partsFor = superset => PARTS.filter(p => !superset || p !== 'Cardio');
+function partsFor(superset) { return PARTS.filter(p => !superset || p !== 'Cardio'); }
 function bankPage(w) {
   const n = supersetStart(w);
   filter = { text: '', part: '', superset: n !== null, not: n === null ? [] : w.items.filter((i, k) => k === n || i.joined || isPair(w, k)).map(i => i.ex) };
@@ -713,9 +715,10 @@ function drawBank() {
     return list.length ? `<h2>${p}</h2><div class="bank">${list.map(e => `<button data-pick="${esc(e.id)}">${iconSvg(e)}<span class="serif">${esc(e.name)}</span></button>`).join('')}</div>` : '';
   }).join('') || `<p class="empty">Not in the bank yet.<br><button class="link" data-do="new-exercise">${PLUS}New exercise</button></p>`;
 }
+const partBox = (parts, chosen) => `<label>Body part<span class="choose"><select name="part">${parts.map(p => `<option${p === chosen ? ' selected' : ''}>${p}</option>`).join('')}</select><svg width="12" height="18" viewBox="0 0 12 18" aria-hidden="true"><path d="M1.5 6.5L6 2L10.5 6.5M1.5 11.5L6 16L10.5 11.5"/></svg></span></label>`;
 function newExerciseForm() {
   document.getElementById('new').innerHTML = `<form><label>Exercise<input name="exercise" maxlength="60" required autocomplete="off" value="${esc(filter.text)}"></label>
-    <label>Body part<span class="choose"><select name="part">${partsFor(filter.superset).map(p => `<option${p === filter.part ? ' selected' : ''}>${p}</option>`).join('')}</select><svg width="12" height="18" viewBox="0 0 12 18" aria-hidden="true"><path d="M1.5 6.5L6 2L10.5 6.5M1.5 11.5L6 16L10.5 11.5"/></svg></span></label>
+    ${partBox(partsFor(filter.superset), filter.part)}
     <button class="main">${PLUS}Add</button></form>`;
   document.querySelector('#new input').focus();
 }
@@ -978,7 +981,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) tick
 
 app.addEventListener('submit', e => {
   e.preventDefault();
-  if (e.target.matches('.edit')) return renameExercise(current(), Number(e.target.closest('.menu').dataset.item), e.target);
+  if (e.target.matches('.edit')) return changeExercise(current(), Number(e.target.closest('.menu').dataset.item), e.target);
   const name = e.target.exercise.value.trim(), part = e.target.part.value;
   if (!name) return;
   let ex = named(name);
